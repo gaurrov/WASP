@@ -7,7 +7,7 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.models.base import Base, IdMixin, TimestampMixin, str_enum
-from app.models.enums import ApplicationStatus, DocumentType, ProcessingStatus
+from app.models.enums import ApplicationStatus, DocumentType, ProcessingStatus, WorkflowRoute
 
 
 class Application(IdMixin, TimestampMixin, Base):
@@ -16,6 +16,9 @@ class Application(IdMixin, TimestampMixin, Base):
     institution_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("institutions.id"), index=True)
     application_type: Mapped[str] = mapped_column(String(64))  # e.g. "extension_of_approval"
     academic_year: Mapped[str] = mapped_column(String(16))  # e.g. "2026-27"
+    workflow_route: Mapped[WorkflowRoute] = mapped_column(
+        str_enum(WorkflowRoute), default=WorkflowRoute.SCRUTINY_ONLY
+    )
     status: Mapped[ApplicationStatus] = mapped_column(
         str_enum(ApplicationStatus), default=ApplicationStatus.DRAFT, index=True
     )

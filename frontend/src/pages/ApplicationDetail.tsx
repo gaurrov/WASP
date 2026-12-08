@@ -5,6 +5,7 @@ import { Link, useParams } from "react-router";
 import {
   EDITABLE,
   deleteDocument,
+  fetchAIBrief,
   fetchAlerts,
   fetchApplication,
   fetchWorkflow,
@@ -95,6 +96,11 @@ export default function ApplicationDetail() {
   const submit = useMutation({
     mutationFn: () => submitApplication(id),
     onSuccess: refresh,
+    onError: (e) => setError(e.message),
+  });
+
+  const aiBrief = useMutation({
+    mutationFn: () => fetchAIBrief(id),
     onError: (e) => setError(e.message),
   });
 
@@ -190,6 +196,45 @@ export default function ApplicationDetail() {
           )}
 
           {app.status !== "draft" && <FindingsPanel app={app} workflow={workflow} />}
+
+          {!isInstitution && app.status !== "draft" && (
+            <Panel
+              title="Edge AI Brief (Zenith-4B)"
+              actions={
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  disabled={aiBrief.isPending}
+                  onClick={() => aiBrief.mutate()}
+                >
+                  {aiBrief.isPending ? "Generating…" : aiBrief.data ? "Regenerate brief" : "Generate AI brief"}
+                </Button>
+              }
+            >
+              {aiBrief.data ? (
+                <div className="space-y-4 text-sm">
+                  <div>
+                    <div className="mb-1 font-medium">Reviewer Brief</div>
+                    <pre className="whitespace-pre-wrap rounded border bg-slate-50 p-3 font-sans text-xs">
+                      {aiBrief.data.reviewer_brief}
+                    </pre>
+                  </div>
+                  {aiBrief.data.clarification_draft && (
+                    <div>
+                      <div className="mb-1 font-medium">Draft Clarification Notice</div>
+                      <pre className="whitespace-pre-wrap rounded border bg-slate-50 p-3 font-sans text-xs">
+                        {aiBrief.data.clarification_draft}
+                      </pre>
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <p className="text-sm text-muted">
+                  Run the local Zenith-4B compliance agent to synthesize a reviewer brief and draft a clarification notice.
+                </p>
+              )}
+            </Panel>
+          )}
 
           <Panel
             title="Documents"

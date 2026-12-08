@@ -32,4 +32,31 @@ def process(data: bytes, mime_type: str, declared_type: DocumentType) -> Process
     text = extract_text(data, mime_type)
     detected, confidence = classify(text)
     fields = extract_fields(declared_type, text)
+
+    # Auto-scan ingested document with the local deep learning authenticity model
+    try:
+        from app.agents.doc_agent import check_document_authenticity
+
+        scan_bytes = data
+        if mime_type == "application/pdf":
+            import fitz
+
+            doc = fitz.open(stream=data, filetype="pdf")
+            if len(doc) > 0:
+                scan_bytes = doc[0].get_pixmap(dpi=100).tobytes("png")
+        auth = check_document_authenticity(scan_bytes)
+        if auth["label"] != "unknown":
+            fields.append(
+                ExtractedField(
+                    name="document_authenticity",
+                    value=auth["label"],
+                    raw=f"{auth['label']} ({auth['confidence']:.2%})",
+                    confidence=auth["confidence"],
+                    page=1,
+                    bbox=None,
+                )
+            )
+    except Exception:
+        pass
+
     return ProcessingResult(text, detected, confidence, fields)

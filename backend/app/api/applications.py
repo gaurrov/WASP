@@ -23,6 +23,7 @@ from app.models.enums import (
     DocumentType,
     ProcessingStatus,
     UserRole,
+    WorkflowRoute,
 )
 from app.monitoring.scan import OPEN as OPEN_ALERTS
 from app.storage import get_s3
@@ -70,6 +71,7 @@ class DeclaredValues(BaseModel):
 class ApplicationCreate(BaseModel):
     application_type: str
     academic_year: str
+    workflow_route: WorkflowRoute = WorkflowRoute.SCRUTINY_ONLY
     declared: DeclaredValues
 
     @field_validator("application_type")
@@ -119,6 +121,7 @@ class ApplicationSummary(BaseModel):
     application_type: str
     application_type_label: str
     academic_year: str
+    workflow_route: WorkflowRoute
     status: ApplicationStatus
     submitted_at: datetime | None
     created_at: datetime
@@ -193,6 +196,7 @@ def to_summary(application: Application, institution_name: str, doc_count: int) 
         "application_type": application.application_type,
         "application_type_label": APPLICATION_TYPES[application.application_type].label,
         "academic_year": application.academic_year,
+        "workflow_route": application.workflow_route,
         "status": application.status,
         "submitted_at": application.submitted_at,
         "created_at": application.created_at,
@@ -287,6 +291,7 @@ def create_application(body: ApplicationCreate, user: InstitutionUser, db: DB) -
         institution_id=user.institution_id,
         application_type=body.application_type,
         academic_year=body.academic_year,
+        workflow_route=body.workflow_route,
         declared=body.declared.model_dump(),
         status=ApplicationStatus.DRAFT,
     )
@@ -320,6 +325,94 @@ def list_applications(user: CurrentUser, db: DB) -> list[dict]:
     elif user.role == UserRole.REVIEWER:
         query = query.where(Application.status != ApplicationStatus.DRAFT)
     return [to_summary(a, name, n) for a, name, n in db.execute(query)]
+
+
+class AgeingBucketOut(BaseModel):
+    bucket: str
+    count: int
+
+
+class RegionStatsOut(BaseModel):
+    region: str
+    total: int
+    pending: int
+    approved: int
+    rejected: int
+
+
+class AnalyticsOut(BaseModel):
+    total_submitted: int
+    pending_count: int
+    by_stage: dict[str, int]
+    by_route: dict[str, int]
+    ageing_buckets: list[AgeingBucketOut]
+    by_region: list[RegionStatsOut]
+
+
+@router.get("/applications/analytics", response_model=AnalyticsOut)
+def get_applications_analytics(
+    _: Annotated[User, Depends(require_roles(UserRole.REVIEWER, UserRole.ADMIN))],
+    db: DB,
+) -> AnalyticsOut:
+    """Real-time SIH26262 analytics: pendency by stage, ageing buckets, and region-wise breakdown."""
+    rows = list(
+        db.execute(
+            select(Application, Institution.state)
+            .join(Institution, Institution.id == Application.institution_id)
+            .where(Application.status != ApplicationStatus.DRAFT)
+        )
+    )
+    now = datetime.now(UTC)
+    by_stage: dict[str, int] = {}
+    by_route: dict[str, int] = {}
+    buckets = {"0–7 days": 0, "8–15 days": 0, "16–30 days": 0, "30+ days": 0}
+    regions: dict[str, dict[str, int]] = {}
+    decided = {ApplicationStatus.APPROVED, ApplicationStatus.REJECTED}
+    pending_count = 0
+
+    for app, state in rows:
+        st_val = app.status.value
+        rt_val = app.workflow_route.value
+        by_stage[st_val] = by_stage.get(st_val, 0) + 1
+        by_route[rt_val] = by_route.get(rt_val, 0) + 1
+
+        region = (state or "Unspecified").strip() or "Unspecified"
+        reg = regions.setdefault(region, {"total": 0, "pending": 0, "approved": 0, "rejected": 0})
+        reg["total"] += 1
+
+        if app.status == ApplicationStatus.APPROVED:
+            reg["approved"] += 1
+        elif app.status == ApplicationStatus.REJECTED:
+            reg["rejected"] += 1
+        else:
+            reg["pending"] += 1
+
+        if app.status not in decided:
+            pending_count += 1
+            anchor = app.submitted_at or app.created_at
+            if anchor.tzinfo is None:
+                anchor = anchor.replace(tzinfo=UTC)
+            age_days = max(0, (now - anchor).days)
+            if age_days <= 7:
+                buckets["0–7 days"] += 1
+            elif age_days <= 15:
+                buckets["8–15 days"] += 1
+            elif age_days <= 30:
+                buckets["16–30 days"] += 1
+            else:
+                buckets["30+ days"] += 1
+
+    return AnalyticsOut(
+        total_submitted=len(rows),
+        pending_count=pending_count,
+        by_stage=by_stage,
+        by_route=by_route,
+        ageing_buckets=[AgeingBucketOut(bucket=k, count=v) for k, v in buckets.items()],
+        by_region=[
+            RegionStatsOut(region=r, **vals)
+            for r, vals in sorted(regions.items(), key=lambda kv: (-kv[1]["total"], kv[0]))
+        ],
+    )
 
 
 @router.get("/applications/{application_id}", response_model=ApplicationDetail)

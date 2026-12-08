@@ -1,16 +1,18 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import {
+  ROUTE_LABELS,
   decideApplication,
   fetchFindings,
   humanize,
   requestClarification,
+  transitionStage,
   type ApplicationDetail,
   type Workflow,
   type WorkflowEvent,
 } from "../applications";
 import { useAuth } from "../auth";
-import { Button, Notice, Panel, formatDateTime, textareaClass } from "./ui";
+import { Button, Notice, Panel, Pill, formatDateTime, statusLabel, textareaClass } from "./ui";
 
 const OPEN = ["fail", "needs_review", "unable_to_determine"];
 
@@ -112,12 +114,14 @@ function ReviewerActions({
   openFindingIds: string[];
 }) {
   const invalidate = useInvalidateCase(app.id);
-  const [mode, setMode] = useState<"clarify" | "approve" | "reject" | null>(null);
+  const [mode, setMode] = useState<"advance" | "revert" | "clarify" | "approve" | "reject" | null>(null);
   const [text, setText] = useState("");
   const [error, setError] = useState<string | null>(null);
 
   const act = useMutation({
     mutationFn: () => {
+      if (mode === "advance") return transitionStage(app.id, "advance", text);
+      if (mode === "revert") return transitionStage(app.id, "revert", text);
       if (mode === "clarify") return requestClarification(app.id, text, openFindingIds);
       return decideApplication(app.id, mode === "approve" ? "approve" : "reject", text);
     },
@@ -129,22 +133,39 @@ function ReviewerActions({
     onError: (e) => setError(e.message),
   });
 
-  const approveBlocked =
+  const scrutinyBlocked =
     workflow.unreviewed_findings > 0
       ? `Review every open finding first. ${workflow.unreviewed_findings} left.`
       : workflow.confirmed_deficiencies > 0
         ? `${workflow.confirmed_deficiencies} confirmed deficiency. Ask for a clarification or reject.`
         : null;
 
+  const multiStagePending =
+    app.workflow_route !== "scrutiny_only" && app.status !== "ready_for_decision"
+      ? `Complete ${statusLabel(app.status)} stage first.`
+      : null;
+
+  const approveBlocked = scrutinyBlocked ?? multiStagePending;
+  const advanceBlocked = app.status === "needs_review" ? scrutinyBlocked : null;
+
   const choose = (m: typeof mode) => {
     setMode(mode === m ? null : m);
     setError(null);
   };
 
-  const confirmLabel = { clarify: "Send request", approve: "Approve application", reject: "Reject application" };
+  const confirmLabel = {
+    advance: workflow.next_stage ? `Advance to ${statusLabel(workflow.next_stage)}` : "Advance stage",
+    revert: workflow.previous_stage ? `Revert to ${statusLabel(workflow.previous_stage)}` : "Revert stage",
+    clarify: "Send request",
+    approve: "Approve application",
+    reject: "Reject application",
+  };
 
   return (
-    <Panel title="Your decision">
+    <Panel
+      title="Committee & decision"
+      actions={<Pill tone="info">{ROUTE_LABELS[app.workflow_route] ?? app.workflow_route}</Pill>}
+    >
       <div className="space-y-4 px-5 py-4">
         <p className="text-sm text-muted">
           {openFindingIds.length === 0
@@ -153,6 +174,19 @@ function ReviewerActions({
         </p>
 
         <div className="grid gap-2">
+          {workflow.next_stage && app.workflow_route !== "scrutiny_only" && (
+            <>
+              <Button
+                variant="primary"
+                onClick={() => choose("advance")}
+                disabled={advanceBlocked !== null}
+                aria-pressed={mode === "advance"}
+              >
+                Advance to {statusLabel(workflow.next_stage)}…
+              </Button>
+              {advanceBlocked && <p className="text-[13px] text-muted">{advanceBlocked}</p>}
+            </>
+          )}
           <Button
             variant="approve"
             onClick={() => choose("approve")}
@@ -162,6 +196,11 @@ function ReviewerActions({
             Approve…
           </Button>
           {approveBlocked && <p className="text-[13px] text-muted">{approveBlocked}</p>}
+          {workflow.previous_stage && (
+            <Button onClick={() => choose("revert")} aria-pressed={mode === "revert"}>
+              Revert to {statusLabel(workflow.previous_stage)}…
+            </Button>
+          )}
           <Button onClick={() => choose("clarify")} disabled={openFindingIds.length === 0} aria-pressed={mode === "clarify"}>
             Request clarification…
           </Button>
@@ -180,7 +219,13 @@ function ReviewerActions({
           >
             <label className="block">
               <span className="text-sm font-bold">
-                {mode === "clarify" ? "What should the institution fix?" : `Reason for ${mode === "approve" ? "approval" : "rejection"}`}
+                {mode === "clarify"
+                  ? "What should the institution fix?"
+                  : mode === "advance"
+                    ? "Stage completion summary / remarks"
+                    : mode === "revert"
+                      ? "Mandatory reason for reverting stage"
+                      : `Reason for ${mode === "approve" ? "approval" : "rejection"}`}
               </span>
               <textarea
                 required
@@ -191,7 +236,9 @@ function ReviewerActions({
                 placeholder={
                   mode === "clarify"
                     ? "All open findings are attached to the request."
-                    : "Recorded in the audit trail and shown to the institution."
+                    : mode === "revert"
+                      ? "State clearly why this application is being reverted to the previous stage."
+                      : "Recorded in the audit trail and shown to the institution."
                 }
                 className={textareaClass}
               />
@@ -229,6 +276,10 @@ const EVENT_LABELS: Record<string, (e: WorkflowEvent) => string> = {
   finding_reviewed: (e) =>
     `${e.payload.outcome === "override" ? "Overrode" : "Confirmed"} a finding${e.payload.comment ? `: “${e.payload.comment}”` : ""}`,
   clarification_requested: (e) => `Asked for a clarification: “${e.payload.message}”`,
+  stage_advanced: (e) =>
+    `Advanced to ${humanize(String(e.to_status))}${e.payload.reason ? `: “${e.payload.reason}”` : ""}`,
+  stage_reverted: (e) =>
+    `Reverted to ${humanize(String(e.to_status))}: “${e.payload.reason}”`,
   alert_raised: (e) => `Alert raised: ${e.payload.title}`,
   alert_overdue: (e) => `Alert overdue: ${e.payload.title}`,
   alert_escalated: (e) => `Alert escalated: ${e.payload.title}`,

@@ -17,7 +17,12 @@ import { NEXT_STEP } from "./Dashboard";
 
 const FILTERS: { key: string; label: string; statuses?: ApplicationStatus[] }[] = [
   { key: "all", label: "All" },
-  { key: "review", label: "Needs review", statuses: ["submitted", "processing", "needs_review", "ready_for_decision"] },
+  {
+    key: "review",
+    label: "Scrutiny & Decision",
+    statuses: ["submitted", "processing", "needs_review", "ready_for_decision"],
+  },
+  { key: "committee", label: "EVC & SAC/SHC", statuses: ["evc_review", "sac_shc_review"] },
   { key: "clarification", label: "With institution", statuses: ["clarification_requested"] },
   { key: "decided", label: "Decided", statuses: ["approved", "rejected"] },
 ];

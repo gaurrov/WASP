@@ -16,7 +16,7 @@ Workflow Automation System Project, built for Smart India Hackathon 2026, proble
 ![LangGraph](https://img.shields.io/badge/workflow-LangGraph-4338a0)
 ![Runs offline](https://img.shields.io/badge/runs-offline-2f6b4f)
 
-[Quick start](#quick-start) &nbsp;|&nbsp; [Demo playbook](docs/DEMO.md) &nbsp;|&nbsp; [Measured results](docs/METRICS.md) &nbsp;|&nbsp; [Build plan](docs/PLAN.md) &nbsp;|&nbsp; [Module reference](#module-reference)
+[Quick start](#quick-start) &nbsp;|&nbsp; [Demo video](docs/demo_recording.mp4) &nbsp;|&nbsp; [Demo playbook](docs/DEMO.md) &nbsp;|&nbsp; [Measured results](docs/METRICS.md) &nbsp;|&nbsp; [Build plan](docs/PLAN.md) &nbsp;|&nbsp; [Module reference](#module-reference)
 
 </div>
 
