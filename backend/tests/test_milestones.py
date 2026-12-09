@@ -2,7 +2,7 @@
 
 import json
 import re
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -13,7 +13,13 @@ from app.db import SessionLocal
 from app.models import Application, CaseMilestone, Document
 from app.models.enums import UserRole
 from app.workflow.affected import document_snapshot
-from tests.conftest import auth_headers, complete_milestones, milestone_payload, record_milestone
+from tests.conftest import (
+    auth_headers,
+    complete_milestones,
+    milestone_payload,
+    record_milestone,
+    utc_today,
+)
 from tests.test_queues import (
     advance,
     assign,
@@ -141,7 +147,7 @@ def test_milestones_must_be_recorded_in_order(client, world):
 
 def test_inputs_are_validated(client, world, monkeypatch):
     app_id, reviewer = case_at(client, world), world["reviewer"]
-    day = date.today().isoformat()
+    day = utc_today().isoformat()
 
     def post_json(kind, body):
         return record_milestone(client, reviewer, app_id, kind, body=body)
@@ -155,7 +161,7 @@ def test_inputs_are_validated(client, world, monkeypatch):
 
     future = (TODAY + timedelta(days=1)).date().isoformat()
     assert post_json("visit_completed", {"visited_on": future}).status_code == 422
-    assert post_json("visit_completed", {"visited_on": date.today().isoformat()}).status_code == 201
+    assert post_json("visit_completed", {"visited_on": utc_today().isoformat()}).status_code == 201
 
     not_pdf = record_milestone(client, reviewer, app_id, "report_uploaded", pdf=b"plain text")
     assert not_pdf.status_code == 415
@@ -185,8 +191,8 @@ def test_inputs_are_validated(client, world, monkeypatch):
 
 def test_rescheduling_is_allowed_until_the_visit_is_recorded_and_keeps_the_old_date(client, world):
     app_id, reviewer = case_at(client, world), world["reviewer"]
-    first = {**milestone_payload("visit_scheduled"), "visit_date": str(date.today() + timedelta(9))}
-    later = {**first, "visit_date": date.today().isoformat()}  # brought forward to today
+    first = {**milestone_payload("visit_scheduled"), "visit_date": str(utc_today() + timedelta(9))}
+    later = {**first, "visit_date": utc_today().isoformat()}  # brought forward to today
     record_milestone(client, reviewer, app_id, "visit_scheduled", body=first)
     res = record_milestone(client, reviewer, app_id, "visit_scheduled", body=later)
     assert res.status_code == 201
@@ -585,11 +591,11 @@ def test_the_visit_notice_stops_once_the_day_has_passed(client, world):
 
 def test_a_visit_cannot_be_scheduled_in_the_past(client, world):
     app_id = case_at(client, world)
-    yesterday = (date.today() - timedelta(days=1)).isoformat()
+    yesterday = (utc_today() - timedelta(days=1)).isoformat()
     past = {"visit_date": yesterday, "panel": ["A. Rao"]}
     res = record_milestone(client, world["committee"], app_id, "visit_scheduled", body=past)
     assert res.status_code == 422 and "past" in res.json()["detail"]
-    today = {"visit_date": date.today().isoformat(), "panel": ["A. Rao"]}
+    today = {"visit_date": utc_today().isoformat(), "panel": ["A. Rao"]}
     ok = record_milestone(client, world["committee"], app_id, "visit_scheduled", body=today)
     assert ok.status_code == 201  # today is allowed
     # Rescheduling is held to the same rule.
@@ -601,7 +607,7 @@ def test_a_visit_cannot_be_scheduled_in_the_past(client, world):
 
 def test_a_visit_cannot_be_recorded_as_done_before_the_day_it_was_booked_for(client, world):
     app_id, committee = case_at(client, world), world["committee"]
-    booked = date.today() + timedelta(days=5)
+    booked = utc_today() + timedelta(days=5)
     body = {"visit_date": booked.isoformat(), "panel": ["A. Rao"]}
     assert (
         record_milestone(client, committee, app_id, "visit_scheduled", body=body).status_code == 201
@@ -616,7 +622,7 @@ def test_a_visit_cannot_be_recorded_as_done_before_the_day_it_was_booked_for(cli
     assert current(client, committee, app_id)[1]["status"] == "pending"  # nothing was recorded
     assert event_rows(app_id, "milestone_completed")[-1].payload["kind"] == "visit_scheduled"
     # Booking it for today makes the same record truthful.
-    today = {"visit_date": date.today().isoformat(), "panel": ["A. Rao"]}
+    today = {"visit_date": utc_today().isoformat(), "panel": ["A. Rao"]}
     assert (
         record_milestone(client, committee, app_id, "visit_scheduled", body=today).status_code
         == 201

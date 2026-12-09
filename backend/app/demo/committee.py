@@ -19,7 +19,7 @@ import json
 import tempfile
 import time
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import UTC, date, datetime
 from pathlib import Path
 
 import httpx
@@ -153,7 +153,7 @@ class CommitteeStory:
         )
 
     def visit_booked(self) -> None:
-        today = date.today().isoformat()
+        today = datetime.now(UTC).date().isoformat()
         self.milestone(
             self.committee,
             "visit_scheduled",
@@ -163,7 +163,7 @@ class CommitteeStory:
         self.check("institution is told to get ready", "visit" in action["action"].lower())
 
     def milestones(self) -> None:
-        today = date.today().isoformat()
+        today = datetime.now(UTC).date().isoformat()
         self.milestone(self.committee, "visit_completed", {"visited_on": today})
         res = self.committee.http.post(
             f"/applications/{self.app_id}/milestones/report_uploaded",

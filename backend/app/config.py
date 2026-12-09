@@ -57,6 +57,8 @@ class Settings(BaseSettings):
 
     # The public verification pages need no sign-in, so they are rate limited per client address.
     public_rate_limit_per_minute: int = 60
+    # Proxy addresses whose X-Forwarded-For hops are trusted when naming the client.
+    trusted_proxies: list[str] = []
 
     # Local ONNX embedding model (fastembed, no GPU/torch). Dimension must match the model.
     embedding_model: str = "BAAI/bge-small-en-v1.5"

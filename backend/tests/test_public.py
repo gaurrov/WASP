@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 import redis
 from sqlalchemy import select
+from starlette.requests import Request
 
 from app.api.public import PublicApproval, PublicInstitution, PublicStats, PublicTrack
 from app.config import get_settings
@@ -14,7 +15,7 @@ from app.db import SessionLocal
 from app.models import Application, Institution, User
 from app.models.enums import UserRole
 from app.public import DISCLAIMER, TRACK_STAGES, case_reference
-from app.ratelimit import MemoryStore, set_store
+from app.ratelimit import MemoryStore, client_ip, set_store
 from tests.conftest import complete_milestones
 from tests.test_queues import advance, clear_scrutiny, create, submit
 from tests.test_workflow import APPROVE, post
@@ -292,6 +293,7 @@ def test_a_tracking_mismatch_is_the_same_as_unknown(client, world):
     ]
     assert {a.status_code for a in answers} == {404}
     assert len({a.text for a in answers}) == 1
+    assert {a.headers["cache-control"] for a in answers} == {"no-store"}
     assert get_public(client, "track", reference=real).status_code == 422  # both are required
 
 
@@ -337,6 +339,33 @@ def test_the_limit_is_per_client_address(client, monkeypatch):
         client.get("/api/public/stats", headers={"X-Forwarded-For": "198.51.100.1"}).status_code
         == 429
     )
+
+
+def test_behind_a_trusted_proxy_each_forwarded_client_gets_its_own_bucket(client, monkeypatch):
+    monkeypatch.setattr(get_settings(), "public_rate_limit_per_minute", 2)
+    monkeypatch.setattr(get_settings(), "trusted_proxies", ["testclient"])
+    for ip in ("203.0.113.9", "198.51.100.1"):
+        for _ in range(2):
+            res = client.get("/api/public/stats", headers={"X-Forwarded-For": ip})
+            assert res.status_code == 200
+
+
+@pytest.mark.parametrize(
+    ("peer", "xff", "expected"),
+    [
+        ("10.0.0.2", "203.0.113.9", "203.0.113.9"),  # trusted proxy: the forwarded client
+        ("10.0.0.2", "1.1.1.1, 203.0.113.9", "203.0.113.9"),  # forged leftmost hop is ignored
+        ("10.0.0.2", "203.0.113.9, 10.0.0.2", "203.0.113.9"),  # trusted hops are skipped
+        ("10.0.0.2", "", "10.0.0.2"),  # no header: the peer
+        ("10.0.0.2", "not-an-ip", "10.0.0.2"),  # junk can't mint a bucket
+        ("198.51.100.7", "203.0.113.9", "198.51.100.7"),  # untrusted peer: header ignored
+    ],
+)
+def test_client_ip_trusts_forwarded_for_only_from_proxies(monkeypatch, peer, xff, expected):
+    monkeypatch.setattr(get_settings(), "trusted_proxies", ["10.0.0.2"])
+    headers = [(b"x-forwarded-for", xff.encode())] if xff else []
+    request = Request({"type": "http", "client": (peer, 1234), "headers": headers})
+    assert client_ip(request) == expected
 
 
 def test_a_redis_outage_does_not_take_the_public_pages_down(client):

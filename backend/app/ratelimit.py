@@ -5,6 +5,7 @@ store can't be reached the request is let through (fail open): a Redis outage mu
 public pages down with it.
 """
 
+import ipaddress
 import logging
 import time
 from collections import defaultdict
@@ -60,10 +61,22 @@ def set_store(store: CounterStore) -> None:
     _store = store
 
 
+# shortcut: exact IP match, no CIDR ranges; switch to ipaddress networks if a proxy pool needs them.
 def client_ip(request: Request) -> str:
-    # The socket address, not X-Forwarded-For: a header the caller controls would let anyone pick
-    # their own bucket. Behind a trusted proxy, configure the server to rewrite the client address.
-    return request.client.host if request.client else "unknown"
+    # X-Forwarded-For is believed only when the socket peer is a trusted proxy; otherwise a caller
+    # could pick their own bucket with a forged header.
+    peer = request.client.host if request.client else "unknown"
+    trusted = get_settings().trusted_proxies
+    if peer not in trusted:
+        return peer
+    # The proxy must append to X-Forwarded-For (nginx: $proxy_add_x_forwarded_for). A hop that
+    # isn't an IP falls back to the peer so a forged header can't mint unlimited buckets.
+    hops = [h.strip() for h in request.headers.get("x-forwarded-for", "").split(",") if h.strip()]
+    hop = next((h for h in reversed(hops) if h not in trusted), peer)
+    try:
+        return str(ipaddress.ip_address(hop))
+    except ValueError:
+        return peer
 
 
 def public_rate_limit(request: Request) -> None:

@@ -132,6 +132,7 @@ def track_case(
         raise HTTPException(
             status_code=404,
             detail="No application matches that reference and AICTE ID. Check both and try again.",
+            headers={"Cache-Control": "no-store"},
         )
     return PublicTrack(
         stage=public.TRACK_STAGES[tracked.stage_index],

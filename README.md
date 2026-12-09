@@ -325,8 +325,8 @@ expiry alert points at** (recorded as `compliance_document_updated`); processing
 | `ops.py` | `reset` (dev only; keeps users, rules, handbooks), `preflight` (API, migrations, Redis, S3, worker queues, beat heartbeat, OCR, embedding model **offline**, accounts, rules, handbook, demo files), `prefetch`, `metrics` |
 | `__main__.py` | CLI: `python -m app.demo {prefetch,preflight,reset,load,rehearse,metrics}` |
 
-`rehearse --times N` resets and runs both stories N times, failing loudly at the first
-unexpected result; `load --stage S` recovers a live demo at any point, and
+`rehearse --times N` resets before each run and runs both stories N times, failing loudly at the
+first unexpected result, and leaves the last run's data in place for `/verify`; `load --stage S` recovers a live demo at any point, and
 `load --story committee --stage visit_booked` sets up the expert-visit demo (the visit is booked
 for today, so it can truthfully be recorded as done today).
 

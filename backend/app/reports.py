@@ -167,7 +167,10 @@ def case_query(user: User, filters: Filters) -> Select:
 
 
 def application_rows(db: Session, user: User, filters: Filters) -> list[list[Any]]:
-    found = list(db.execute(case_query(user, filters).order_by(Application.created_at)))[:MAX_ROWS]
+    query = (
+        case_query(user, filters).order_by(Application.created_at, Application.id).limit(MAX_ROWS)
+    )
+    found = list(db.execute(query))
     since = waiting_since_map(db, [a for a, _ in found])
     now = datetime.now(UTC)
     rows: list[list[Any]] = []
@@ -309,22 +312,32 @@ def average_days_per_stage(
         if not steps or steps[-1][0] != to_status:  # a repeated status is the same stay
             steps.append((to_status, at))
     final = {s.value for s in DECIDED}
-    spent: dict[str, list[float]] = {}
-    for steps in timeline.values():
+    # Statuses that share a label (submitted and processing) are one row: days per case, summed.
+    per_label: dict[str, dict[uuid.UUID, float]] = {}
+    first_status: dict[str, str] = {}  # the earliest status in each row names its stage
+    for app_id, steps in timeline.items():
         for (status, start), nxt in zip(steps, [*steps[1:], None], strict=True):
             if status == ApplicationStatus.DRAFT.value or (nxt is None and status in final):
                 continue  # time spent drafting is the institution's, not a stage of the process
             end = nxt[1] if nxt else now
-            spent.setdefault(status, []).append(max((end - start).total_seconds(), 0) / 86_400)
-    return [
+            label = status_label(status)
+            first_status[label] = min(first_status.get(label, status), status, key=_order)
+            case_days = per_label.setdefault(label, {})
+            case_days[app_id] = case_days.get(app_id, 0) + max((end - start).total_seconds(), 0)
+    rows = [
         {
-            "stage": status,
-            "label": status_label(status),
-            "average_days": round(sum(days) / len(days), 1),
-            "cases": len(days),
+            "stage": first_status[label],
+            "label": label,
+            "average_days": round(sum(secs.values()) / len(secs) / 86_400, 4),
+            "cases": len(secs),
         }
-        for status, days in sorted(spent.items(), key=lambda kv: STATUS_ORDER.get(kv[0], 99))
+        for label, secs in per_label.items()
     ]
+    return sorted(rows, key=lambda r: _order(r["stage"]))
+
+
+def _order(status: str) -> int:
+    return STATUS_ORDER.get(status, 99)
 
 
 def overdue_milestones(

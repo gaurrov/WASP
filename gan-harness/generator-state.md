@@ -39,7 +39,7 @@ Sprints 1 to 5 as before, plus Sprints 6 and 7.
 
 ## Known Issues
 - The upcoming-visit alert still resolves silently when the visit day passes unrecorded (deliberate).
-- Simulated-date scans persist; `rehearse` or `load` resets them.
+- Simulated-date scans persist; `rehearse` or `load` resets them. `rehearse` resets before each run and ends seeded (no reset after the last run); `load --keep` skips the reset.
 - Average days per stage reads 0 on fresh demo data (everything happened minutes ago).
 
 ## Migrations

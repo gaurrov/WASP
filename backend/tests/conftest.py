@@ -16,7 +16,7 @@ os.environ["WASP_CELERY_EAGER"] = "true"  # run document processing inline
 os.environ["WASP_NOTIFY_DELIVER_ON_COMMIT"] = "false"
 
 from collections.abc import Callable, Iterator  # noqa: E402
-from datetime import date  # noqa: E402
+from datetime import UTC, date, datetime  # noqa: E402
 
 import pytest  # noqa: E402
 from alembic import command  # noqa: E402
@@ -39,16 +39,29 @@ from tests.fixtures import report_pdf  # noqa: E402
 PASSWORD = "test-password"
 
 
+def utc_today() -> date:
+    """The app dates milestones in UTC, so tests must count days the same way."""
+    return datetime.now(UTC).date()
+
+
 @pytest.fixture(scope="session", autouse=True)
-def test_database() -> None:
+def test_database() -> Iterator[None]:
     admin = create_engine(f"{_server_url}/postgres", isolation_level="AUTOCOMMIT")
     with admin.connect() as conn:
         if not conn.scalar(text("SELECT 1 FROM pg_database WHERE datname = 'wasp_test'")):
             conn.execute(text("CREATE DATABASE wasp_test"))
+        # Held for the whole run: a second run on wasp_test would truncate the first one's data.
+        if not conn.scalar(text("SELECT pg_try_advisory_lock(26262)")):
+            admin.dispose()
+            pytest.exit(
+                "Another pytest run is using wasp_test; wait for it to finish.", returncode=3
+            )
+        command.upgrade(Config("alembic.ini"), "head")
+        setup_checkpointer()
+        ensure_bucket()
+        yield
     admin.dispose()
-    command.upgrade(Config("alembic.ini"), "head")
-    setup_checkpointer()
-    ensure_bucket()
+    engine.dispose()
 
 
 @pytest.fixture(autouse=True)
@@ -132,7 +145,7 @@ def auth_headers(user: User) -> dict[str, str]:
 
 def milestone_payload(kind: str, recommendation: str = "supports") -> dict:
     """A valid body for each milestone kind in app/stages.yaml (the report is a file)."""
-    today = date.today()
+    today = utc_today()
     return {
         "visit_scheduled": {
             "visit_date": today.isoformat(),

@@ -44,11 +44,49 @@ def test_the_committee_story_follows_the_main_story_and_is_complete():
 
 def test_the_demo_visit_can_be_recorded_as_done_on_the_day_it_is_booked():
     """The committee story books the visit for today so the live demo can finish it truthfully."""
-    from datetime import date
-
     from app.api.milestones import parse_occurred
     from app.milestones import template_for
+    from tests.conftest import utc_today
 
     definition = template_for("evc_review").get("visit_completed")
-    today = date.today()
+    today = utc_today()
     assert parse_occurred(definition, {"visited_on": today.isoformat()}, ("Visit scheduled", today))
+
+
+def test_load_committee_keep_does_not_reset(monkeypatch):
+    from types import SimpleNamespace
+
+    from app.demo import __main__ as cli
+    from app.demo import committee
+
+    resets = []
+    monkeypatch.setattr(ops, "reset", lambda: resets.append(1))
+    monkeypatch.setattr(committee, "run", lambda until: SimpleNamespace(app_id=1))
+    monkeypatch.setattr(
+        "sys.argv",
+        ["app.demo", "load", "--story", "committee", "--stage", "visit_booked", "--keep"],
+    )
+    assert cli.main() == 0
+    assert resets == []
+
+
+def test_rehearse_resets_only_before_each_run(monkeypatch):
+    from types import SimpleNamespace
+
+    from app.demo import __main__ as cli
+    from app.demo import committee
+
+    resets = []
+    monkeypatch.setattr(ops, "reset", lambda: resets.append(1))
+    monkeypatch.setattr(scenario, "run", lambda: SimpleNamespace(timings={}, detected={}))
+    monkeypatch.setattr(committee, "run", lambda: SimpleNamespace(timings={}, detected={}))
+    assert cli.rehearse(2) == 0
+    assert len(resets) == 2
+
+
+def test_reset_clears_the_outage():
+    from app.notifications.channels import outage_active, set_outage
+
+    set_outage(True)
+    ops.reset()
+    assert not outage_active()

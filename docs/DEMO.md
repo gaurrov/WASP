@@ -130,7 +130,7 @@ as done before the day it was booked for; if you book a later day, use **Resched
 | Logged out | `/verify`, search *ABC*. | "And the public can see the approval." |
 
 `python -m app.demo rehearse --times 3` runs both stories, asserting each step (the second adds
-about 8 seconds).
+about 8 seconds). It resets before each run and leaves the last run's data in place.
 
 ## 4. If something goes wrong
 
