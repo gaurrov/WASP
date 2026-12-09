@@ -3,9 +3,9 @@ import { api, apiJson, tokenStore } from "./api";
 export type WorkflowRoute = "scrutiny_only" | "scrutiny_evc" | "evc_sac_shc";
 
 export const ROUTE_LABELS: Record<WorkflowRoute, string> = {
-  scrutiny_only: "Scrutiny Only",
-  scrutiny_evc: "Scrutiny + EVC",
-  evc_sac_shc: "Scrutiny + EVC + SAC/SHC",
+  scrutiny_only: "Scrutiny only",
+  scrutiny_evc: "Scrutiny and EVC",
+  evc_sac_shc: "Scrutiny, EVC and SAC/SHC",
 };
 
 export type ApplicationStatus =

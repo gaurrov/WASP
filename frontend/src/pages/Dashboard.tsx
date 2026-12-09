@@ -103,7 +103,7 @@ export default function Dashboard() {
       {isStaff && analytics && (
         <div className="mb-8 grid gap-8 lg:grid-cols-2">
           <Panel
-            title="Pendency & Ageing Analysis"
+            title="Pending applications by age"
             actions={<span className="text-xs text-muted">{analytics.pending_count} pending total</span>}
           >
             <div className="space-y-3 px-5 py-4">
@@ -133,7 +133,7 @@ export default function Dashboard() {
           </Panel>
 
           <Panel
-            title="Region-Wise Performance"
+            title="By state"
             actions={<span className="text-xs text-muted">{analytics.total_submitted} submitted</span>}
           >
             {analytics.by_region.length === 0 ? (
@@ -143,7 +143,7 @@ export default function Dashboard() {
                 <table className="w-full text-left text-sm">
                   <thead className="border-b text-xs text-muted">
                     <tr>
-                      <th className="px-5 py-2.5 font-normal">State / Region</th>
+                      <th className="px-5 py-2.5 font-normal">State</th>
                       <th className="px-3 py-2.5 font-normal">Total</th>
                       <th className="px-3 py-2.5 font-normal">Pending</th>
                       <th className="px-3 py-2.5 font-normal">Approved</th>

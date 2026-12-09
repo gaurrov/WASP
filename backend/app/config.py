@@ -9,9 +9,10 @@ class Settings(BaseSettings):
     env: str = "dev"
     database_url: str = "postgresql+psycopg://wasp:wasp@localhost:15432/wasp"
     redis_url: str = "redis://localhost:6379/0"
-    celery_eager: bool = True
+    celery_eager: bool = False
 
-    storage_backend: str = "local"  # "local" | "s3"
+    # "s3" (SeaweedFS in Docker Compose) or "local" (a directory, for running without Docker).
+    storage_backend: str = "s3"
     local_storage_dir: str = "./data/documents"
 
     s3_endpoint: str = "http://localhost:8333"
@@ -39,11 +40,13 @@ class Settings(BaseSettings):
     # Local ONNX embedding model (fastembed, no GPU/torch). Dimension must match the model.
     embedding_model: str = "BAAI/bge-small-en-v1.5"
     embedding_dim: int = 384
-    model_cache_dir: str = "./data/models"
+    model_cache_dir: str = "/models"
 
-    # Local in-process edge LLM (Hugging Face transformers, no Ollama required).
-    llm_enabled: bool = True
-    llm_model_id: str = "F:/Zenith-AI/models/Zenith-4B"
+    # Optional local in-process LLM for the reviewer brief (Hugging Face transformers; torch and
+    # transformers are not in the default image). Off, or failing to load, means the brief is
+    # built deterministically from the findings. llm_model_id is a local path or a hub id.
+    llm_enabled: bool = False
+    llm_model_id: str = ""
     llm_max_new_tokens: int = 220
 
 

@@ -177,7 +177,9 @@ def test_evc_sac_shc_route_revert_analytics_and_ai_brief(client, make_user):
     reviewer = make_user(UserRole.REVIEWER)
 
     payload = {**NEW_APP, "workflow_route": "evc_sac_shc"}
-    created = client.post("/api/applications", json=payload, headers=auth_headers(institution)).json()
+    created = client.post(
+        "/api/applications", json=payload, headers=auth_headers(institution)
+    ).json()
     app_id = created["id"]
     assert created["workflow_route"] == "evc_sac_shc"
 

@@ -37,16 +37,16 @@ class AuthenticityCNN(nn.Module):
         return self.classifier(self.features(x))
 
 
-def _make_fake(img: Image.Image) -> Image.Image:
+def _make_fake(img: Image.Image, rng: random.Random) -> Image.Image:
     """Simulate common forgery/duplicate artifacts: heavy JPEG, blur, or splice."""
-    choice = random.choice(["jpeg", "blur", "splice"])
+    choice = rng.choice(["jpeg", "blur", "splice"])
     if choice == "jpeg":
         buf = io.BytesIO()
-        img.save(buf, format="JPEG", quality=random.randint(8, 22))
+        img.save(buf, format="JPEG", quality=rng.randint(8, 22))
         buf.seek(0)
         return Image.open(buf).convert("RGB")
     if choice == "blur":
-        return img.filter(ImageFilter.GaussianBlur(radius=random.uniform(1.5, 3.0)))
+        return img.filter(ImageFilter.GaussianBlur(radius=rng.uniform(1.5, 3.0)))
     # splice: paste a shifted patch
     w, h = img.size
     out = img.copy()
@@ -63,12 +63,13 @@ def image_to_tensor(img: Image.Image) -> torch.Tensor:
 
 
 class FormAuthDataset(Dataset):
-    def __init__(self, paths: list[Path]) -> None:
+    def __init__(self, paths: list[Path], seed: int = 0) -> None:
+        rng = random.Random(seed)  # seeded so the same forms give the same training set
         self.samples: list[tuple[torch.Tensor, int]] = []
         for p in paths:
             img = Image.open(p).convert("RGB")
             self.samples.append((image_to_tensor(img), 0))
-            self.samples.append((image_to_tensor(_make_fake(img)), 1))
+            self.samples.append((image_to_tensor(_make_fake(img, rng)), 1))
 
     def __len__(self) -> int:
         return len(self.samples)
@@ -79,16 +80,23 @@ class FormAuthDataset(Dataset):
 
 def train(
     data_dir: str = "../data/datasets/funsd_forms",
-    out_path: str = "./data/models/doc_authenticity.pt",
+    out_path: str | None = None,
     epochs: int = 6,
+    seed: int = 0,
 ) -> None:
+    """Train on a folder of form PNGs; writes where doc_agent loads from unless out_path is set."""
+    from app.agents.doc_agent import authenticity_weights
+
     paths = sorted(Path(data_dir).glob("*.png"))
     if not paths:
         raise FileNotFoundError(f"No PNGs found in {data_dir}")
 
+    torch.manual_seed(seed)
     device = "cuda" if torch.cuda.is_available() else "cpu"
-    ds = FormAuthDataset(paths)
-    loader = DataLoader(ds, batch_size=32, shuffle=True)
+    ds = FormAuthDataset(paths, seed=seed)
+    loader = DataLoader(
+        ds, batch_size=32, shuffle=True, generator=torch.Generator().manual_seed(seed)
+    )
 
     model = AuthenticityCNN().to(device)
     opt = torch.optim.Adam(model.parameters(), lr=1e-3)
@@ -108,7 +116,7 @@ def train(
             total += len(y)
         print(f"Epoch {epoch}/{epochs} | acc={correct / total:.3f}")
 
-    out = Path(out_path)
+    out = Path(out_path) if out_path else authenticity_weights()
     out.parent.mkdir(parents=True, exist_ok=True)
     torch.save(model.state_dict(), out)
     print(f"Saved model to {out.resolve()}")

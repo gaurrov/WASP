@@ -55,9 +55,7 @@ def stage_neighbors(
     application: Application,
 ) -> tuple[ApplicationStatus | None, ApplicationStatus | None]:
     """Return (previous_stage, next_stage) along the application's configured workflow route."""
-    ladder = ROUTE_STAGES.get(
-        application.workflow_route, ROUTE_STAGES[WorkflowRoute.SCRUTINY_ONLY]
-    )
+    ladder = ROUTE_STAGES.get(application.workflow_route, ROUTE_STAGES[WorkflowRoute.SCRUTINY_ONLY])
     if application.status not in ladder:
         return None, None
     idx = ladder.index(application.status)

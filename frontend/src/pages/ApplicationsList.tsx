@@ -19,10 +19,10 @@ const FILTERS: { key: string; label: string; statuses?: ApplicationStatus[] }[] 
   { key: "all", label: "All" },
   {
     key: "review",
-    label: "Scrutiny & Decision",
+    label: "Scrutiny and decision",
     statuses: ["submitted", "processing", "needs_review", "ready_for_decision"],
   },
-  { key: "committee", label: "EVC & SAC/SHC", statuses: ["evc_review", "sac_shc_review"] },
+  { key: "committee", label: "EVC and SAC/SHC", statuses: ["evc_review", "sac_shc_review"] },
   { key: "clarification", label: "With institution", statuses: ["clarification_requested"] },
   { key: "decided", label: "Decided", statuses: ["approved", "rejected"] },
 ];

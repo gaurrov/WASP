@@ -392,7 +392,10 @@ All under `/api`; interactive docs at http://localhost:8000/docs. **I** = instit
 | GET | `/applications/{id}/workflow` | any | Where the case waits, round, audit events |
 | POST | `/findings/{id}/review` | R, A | Confirm or override (override needs a comment) |
 | POST | `/applications/{id}/clarification` | R, A | Ask the institution to fix findings |
-| POST | `/applications/{id}/decision` | R, A | Approve or reject (approval blocked while findings are unreviewed or confirmed) |
+| POST | `/applications/{id}/decision` | R, A | Approve or reject (approval blocked while findings are unreviewed or confirmed, or committee stages on the route are incomplete) |
+| POST | `/applications/{id}/stage` | R, A | Advance to the next committee stage on the route (EVC, SAC/SHC) or revert one stage; reason required |
+| GET | `/applications/{id}/ai-brief` | R, A | Advisory summary of open findings and a draft clarification notice (local LLM if enabled, else built from the findings) |
+| GET | `/applications/analytics` | R, A | Submitted applications by stage and route, pending ones by age, counts by state |
 | GET/POST | `/regulatory/sources` | R, A / A | List / upload a handbook edition |
 | POST | `/regulatory/sources/{id}/reingest` | A | Re-index |
 | GET | `/regulatory/search?q=` | R, A | Hybrid clause search |
@@ -447,6 +450,12 @@ provides dev defaults.
 | `WASP_REVIEW_SLA_DAYS` | `7` | Reviewer's target time to act |
 | `WASP_ESCALATE_AFTER_DAYS` | `7` | Overdue this long → escalated |
 | `OMP_THREAD_LIMIT` | `1` (compose) | One Tesseract thread per worker process |
+| `WASP_STORAGE_BACKEND` / `WASP_LOCAL_STORAGE_DIR` | `s3` / `./data/documents` | `local` stores documents in a directory instead of S3 (running without Docker) |
+| `WASP_LLM_ENABLED` / `WASP_LLM_MODEL_ID` / `WASP_LLM_MAX_NEW_TOKENS` | `false` / empty / `220` | Optional local LLM for the reviewer brief; needs `torch` and `transformers`, which the image doesn't include |
+
+The optional document authenticity model (`app.agents.train_authenticity`) is only used when
+`doc_authenticity.pt` exists in `WASP_MODEL_CACHE_DIR`; it needs `torch`, and its result is advisory
+(it feeds the reviewer brief, never a rule).
 
 ---
 

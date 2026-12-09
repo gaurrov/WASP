@@ -17,7 +17,7 @@ export default function NewApplication() {
 
   const [type, setType] = useState("");
   const [academicYear, setAcademicYear] = useState(defaultAcademicYear);
-  const [workflowRoute, setWorkflowRoute] = useState<WorkflowRoute>("scrutiny_evc");
+  const [workflowRoute, setWorkflowRoute] = useState<WorkflowRoute>("scrutiny_only");
   const [programme, setProgramme] = useState("");
   const [intake, setIntake] = useState("");
   const [faculty, setFaculty] = useState("");
@@ -73,7 +73,7 @@ export default function NewApplication() {
                 />
               </Field>
               <div className="sm:col-span-2">
-                <Field label="APH Approval Workflow Route" hint="Determines committee stages (Scrutiny, EVC, SAC/SHC)">
+                <Field label="Approval route" hint="Which committee stages the application goes through after scrutiny">
                   <select
                     value={workflowRoute}
                     onChange={(e) => setWorkflowRoute(e.target.value as WorkflowRoute)}

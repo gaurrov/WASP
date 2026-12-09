@@ -6,16 +6,22 @@ from pathlib import Path
 from typing import Any
 
 from app.agents.llm import generate_text
+from app.config import get_settings
+
+
+def authenticity_weights() -> Path:
+    return Path(get_settings().model_cache_dir) / "doc_authenticity.pt"
 
 
 @lru_cache(maxsize=1)
 def _load_authenticity_model():
-    import torch
-    from app.agents.train_authenticity import AuthenticityCNN
-
-    weights = Path("./data/models/doc_authenticity.pt")
+    weights = authenticity_weights()
     if not weights.exists():
         return None
+    import torch
+
+    from app.agents.train_authenticity import AuthenticityCNN
+
     device = "cuda" if torch.cuda.is_available() else "cpu"
     model = AuthenticityCNN().to(device)
     model.load_state_dict(torch.load(weights, map_location=device, weights_only=True))
@@ -30,6 +36,7 @@ def check_document_authenticity(image_bytes: bytes) -> dict[str, Any]:
         return {"label": "unknown", "confidence": 0.0}
     import torch
     from PIL import Image
+
     from app.agents.train_authenticity import image_to_tensor
 
     model, device = loaded

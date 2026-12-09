@@ -22,11 +22,18 @@ MONITORED = {
     ApplicationStatus.SUBMITTED,
     ApplicationStatus.PROCESSING,
     ApplicationStatus.NEEDS_REVIEW,
+    ApplicationStatus.EVC_REVIEW,
+    ApplicationStatus.SAC_SHC_REVIEW,
     ApplicationStatus.CLARIFICATION_REQUESTED,
     ApplicationStatus.READY_FOR_DECISION,
     ApplicationStatus.APPROVED,
 }
-AWAITING_REVIEW = {ApplicationStatus.NEEDS_REVIEW, ApplicationStatus.READY_FOR_DECISION}
+AWAITING_REVIEW = {
+    ApplicationStatus.NEEDS_REVIEW,
+    ApplicationStatus.EVC_REVIEW,
+    ApplicationStatus.SAC_SHC_REVIEW,
+    ApplicationStatus.READY_FOR_DECISION,
+}
 CERTIFICATE_LABELS = {"fire_noc": "Fire safety NOC"}
 
 

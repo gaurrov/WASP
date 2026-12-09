@@ -50,9 +50,7 @@ class _LocalS3Shim:
     def get_object(self, Bucket: str, Key: str) -> dict[str, Any]:
         path = self._key_path(Bucket, Key)
         if not path.exists():
-            raise ClientError(
-                {"Error": {"Code": "NoSuchKey", "Message": "Not found"}}, "GetObject"
-            )
+            raise ClientError({"Error": {"Code": "NoSuchKey", "Message": "Not found"}}, "GetObject")
         return {"Body": _LocalBody(path.read_bytes())}
 
     def delete_object(self, Bucket: str, Key: str) -> dict[str, Any]:

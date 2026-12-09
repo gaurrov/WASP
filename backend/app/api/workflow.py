@@ -214,7 +214,10 @@ def request_clarification(
 def update_stage(
     application_id: uuid.UUID, body: StageActionIn, user: Staff, db: DB
 ) -> dict[str, str]:
-    """Advance an application to the next committee stage (EVC / SAC-SHC / Final) or revert with reason."""
+    """Move to the next committee stage on the route (EVC, SAC/SHC, final), or back one stage.
+
+    Both directions need a reason, which goes into the audit trail.
+    """
     application = load_application(db, application_id, user)
     require_waiting_for_reviewer(application)
     prev_stage, next_stage = stage_neighbors(application)
@@ -226,12 +229,17 @@ def update_stage(
             if unreviewed:
                 raise HTTPException(
                     status_code=409,
-                    detail=f"Review all open findings before advancing past Scrutiny ({unreviewed} remaining)",
+                    detail=(
+                        "Review every open finding before leaving scrutiny "
+                        f"({unreviewed} remaining)"
+                    ),
                 )
             if confirmed:
                 raise HTTPException(
                     status_code=409,
-                    detail=f"{confirmed} confirmed deficiency(ies): request clarification or reject",
+                    detail=(
+                        f"{confirmed} confirmed deficiency(ies): request a clarification or reject"
+                    ),
                 )
         event_type = "advance_stage"
     else:
@@ -261,7 +269,10 @@ def decide(application_id: uuid.UUID, body: DecisionIn, user: Staff, db: DB) -> 
         ):
             raise HTTPException(
                 status_code=409,
-                detail=f"Complete current committee stage ({application.status.value}) before final approval",
+                detail=(
+                    f"Complete the current committee stage ({application.status.value}) "
+                    "before final approval"
+                ),
             )
         unreviewed, confirmed = review_state(db, application)
         if unreviewed:
@@ -321,10 +332,10 @@ def get_ai_brief(application_id: uuid.UUID, db: DB, user: Staff) -> dict[str, st
         if af.value == "fake":
             payload.append(
                 {
-                    "rule_id": "AUTH-DL-001",
-                    "title": "Deep Learning Document Authenticity Scan",
+                    "rule_id": "AUTHENTICITY-SCAN",
+                    "title": "Document authenticity scan (advisory)",
                     "status": "needs_review",
-                    "detail": f"Flagged potential tampered/duplicate artifact: {af.raw_text or af.value}",
+                    "detail": f"Possible tampering or duplication: {af.raw_text or af.value}",
                 }
             )
     inst = db.get(Institution, application.institution_id)

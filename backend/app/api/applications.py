@@ -354,7 +354,7 @@ def get_applications_analytics(
     _: Annotated[User, Depends(require_roles(UserRole.REVIEWER, UserRole.ADMIN))],
     db: DB,
 ) -> AnalyticsOut:
-    """Real-time SIH26262 analytics: pendency by stage, ageing buckets, and region-wise breakdown."""
+    """Submitted applications by stage and route, pending ones by age, and counts by state."""
     rows = list(
         db.execute(
             select(Application, Institution.state)
