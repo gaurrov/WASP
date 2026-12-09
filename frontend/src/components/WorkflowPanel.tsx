@@ -9,6 +9,7 @@ import {
   transitionStage,
   type ApplicationDetail,
   type Workflow,
+  type WorkflowRoute,
   type WorkflowEvent,
 } from "../applications";
 import { useAuth } from "../auth";
@@ -86,6 +87,11 @@ export function NextStep({ app, workflow }: { app: ApplicationDetail; workflow?:
   if (isStaff && workflow?.waiting_for === "reviewer") {
     return <ReviewerActions app={app} workflow={workflow} openFindingIds={openIds} />;
   }
+  // Committee officers move their own stage along; findings, clarification and decisions are not theirs.
+  const committeeStage = app.status === "evc_review" || app.status === "sac_shc_review";
+  if (user?.role === "committee_officer" && workflow?.waiting_for === "reviewer" && committeeStage) {
+    return <ReviewerActions app={app} workflow={workflow} openFindingIds={openIds} committeeOnly />;
+  }
 
   const waiting: Record<string, string> = {
     extraction: "Reading the documents. Checks run as soon as extraction finishes.",
@@ -108,10 +114,12 @@ function ReviewerActions({
   app,
   workflow,
   openFindingIds,
+  committeeOnly = false,
 }: {
   app: ApplicationDetail;
   workflow: Workflow;
   openFindingIds: string[];
+  committeeOnly?: boolean;
 }) {
   const invalidate = useInvalidateCase(app.id);
   const [mode, setMode] = useState<"advance" | "revert" | "clarify" | "approve" | "reject" | null>(null);
@@ -163,7 +171,7 @@ function ReviewerActions({
 
   return (
     <Panel
-      title="Committee & decision"
+      title={committeeOnly ? "Committee stage" : "Committee & decision"}
       actions={<Pill tone="info">{ROUTE_LABELS[app.workflow_route] ?? app.workflow_route}</Pill>}
     >
       <div className="space-y-4 px-5 py-4">
@@ -187,26 +195,34 @@ function ReviewerActions({
               {advanceBlocked && <p className="text-[13px] text-muted">{advanceBlocked}</p>}
             </>
           )}
-          <Button
-            variant="approve"
-            onClick={() => choose("approve")}
-            disabled={approveBlocked !== null}
-            aria-pressed={mode === "approve"}
-          >
-            Approve…
-          </Button>
-          {approveBlocked && <p className="text-[13px] text-muted">{approveBlocked}</p>}
+          {!committeeOnly && (
+            <>
+              <Button
+                variant="approve"
+                onClick={() => choose("approve")}
+                disabled={approveBlocked !== null}
+                aria-pressed={mode === "approve"}
+              >
+                Approve…
+              </Button>
+              {approveBlocked && <p className="text-[13px] text-muted">{approveBlocked}</p>}
+            </>
+          )}
           {workflow.previous_stage && (
             <Button onClick={() => choose("revert")} aria-pressed={mode === "revert"}>
               Revert to {statusLabel(workflow.previous_stage)}…
             </Button>
           )}
-          <Button onClick={() => choose("clarify")} disabled={openFindingIds.length === 0} aria-pressed={mode === "clarify"}>
-            Request clarification…
-          </Button>
-          <Button variant="danger" onClick={() => choose("reject")} aria-pressed={mode === "reject"}>
-            Reject…
-          </Button>
+          {!committeeOnly && (
+            <>
+              <Button onClick={() => choose("clarify")} disabled={openFindingIds.length === 0} aria-pressed={mode === "clarify"}>
+                Request clarification…
+              </Button>
+              <Button variant="danger" onClick={() => choose("reject")} aria-pressed={mode === "reject"}>
+                Reject…
+              </Button>
+            </>
+          )}
         </div>
 
         {mode && (
@@ -289,6 +305,18 @@ const EVENT_LABELS: Record<string, (e: WorkflowEvent) => string> = {
     e.payload.automatic === false
       ? `Alert resolved by a reviewer: “${e.payload.note}”`
       : `Alert resolved automatically: ${e.payload.title}`,
+  route_assigned: (e) =>
+    e.payload.rule_code
+      ? `Route set to ${ROUTE_LABELS[e.payload.route as WorkflowRoute] ?? String(e.payload.route)} by rule ${e.payload.rule_code} (provisional)`
+      : `Route set to ${ROUTE_LABELS[e.payload.route as WorkflowRoute] ?? String(e.payload.route)}: ${e.payload.reason}`,
+  route_overridden: (e) =>
+    `Route changed from ${ROUTE_LABELS[e.payload.previous_route as WorkflowRoute] ?? String(e.payload.previous_route)} to ${ROUTE_LABELS[e.payload.route as WorkflowRoute] ?? String(e.payload.route)}: “${e.payload.reason}”`,
+  case_claimed: (e) => `Claimed by ${e.payload.assignee}`,
+  case_assigned: (e) =>
+    `Assigned to ${e.payload.assignee}${e.payload.note ? `: “${e.payload.note}”` : ""}`,
+  case_unassigned: (e) => `Released by ${e.payload.previous_assignee ?? "the previous holder"}`,
+  assignment_cleared: (e) =>
+    `${e.payload.previous_assignee ?? "The holder"} no longer holds the case: it moved to ${humanize(String(e.payload.new_owner)).toLowerCase()}`,
   application_decided: (e) => `${e.payload.decision === "approve" ? "Approved" : "Rejected"}: “${e.payload.reason}”`,
 };
 

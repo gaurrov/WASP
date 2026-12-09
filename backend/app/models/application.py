@@ -8,6 +8,7 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.models.base import Base, IdMixin, TimestampMixin, str_enum
 from app.models.enums import ApplicationStatus, DocumentType, ProcessingStatus, WorkflowRoute
+from app.models.identity import User
 
 
 class Application(IdMixin, TimestampMixin, Base):
@@ -28,12 +29,16 @@ class Application(IdMixin, TimestampMixin, Base):
     # Declared values from the application form, compared against extracted evidence.
     declared: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)
     submitted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # The staff member who holds the case, if any. Cleared when the case moves to a stage owned
+    # by a different role. See app/queues.py: owner_of() is the single source of truth.
+    assigned_to_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"), index=True)
     # Open clarification request: {message, finding_ids, requested_by, requested_at}.
     clarification: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
     # Final authorized decision: {decision, reason, decided_by, decided_at}.
     decision: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
 
     documents: Mapped[list["Document"]] = relationship(back_populates="application")
+    assigned_to: Mapped[User | None] = relationship(foreign_keys=[assigned_to_id], lazy="joined")
 
 
 class Document(IdMixin, TimestampMixin, Base):

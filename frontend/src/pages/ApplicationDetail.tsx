@@ -19,6 +19,7 @@ import { useAuth } from "../auth";
 import AlertCard from "../components/AlertCard";
 import FindingsPanel from "../components/FindingsPanel";
 import Layout from "../components/Layout";
+import { CaseHolderControls } from "../components/CaseHolder";
 import { RouteSummary } from "../components/RoutePanel";
 import {
   Button,
@@ -26,6 +27,7 @@ import {
   FileButton,
   PageHeader,
   Panel,
+  OwnerBadge,
   Pill,
   StatusPill,
   caseRef,
@@ -150,7 +152,7 @@ export default function ApplicationDetail() {
   return (
     <Layout>
       <PageHeader
-        back={{ to: "/applications", label: isInstitution ? "Applications" : "Review queue" }}
+        back={{ to: "/applications", label: isInstitution ? "Applications" : user?.role === "committee_officer" ? "My queue" : "Work queue" }}
         title={
           <span className="flex flex-wrap items-center gap-x-3 gap-y-2">
             {isInstitution ? `${app.application_type_label} ${app.academic_year}` : app.institution_name}
@@ -281,6 +283,7 @@ export default function ApplicationDetail() {
         <aside className="space-y-6 lg:sticky lg:top-8">
           {canEdit && <SubmitPanel app={app} onSubmit={onSubmit} disabled={submit.isPending || busy} />}
           <NextStep app={app} workflow={workflow} />
+          <HolderPanel app={app} meId={user?.id} showControls={!isInstitution} />
           <RouteSummary app={app} canChange={user?.role === "admin"} />
           <Panel title="Declared by the institution">
             <dl className="divide-y text-[15px]">
@@ -452,4 +455,16 @@ function ChecklistMark({ uploaded, required }: { uploaded: boolean; required: bo
   if (uploaded) return <CircleCheck size={19} className="text-pass" aria-label="Uploaded" />;
   if (required) return <Circle size={19} className="text-review" aria-label="Required, missing" />;
   return <CircleDashed size={19} className="text-faint" aria-label="Optional" />;
+}
+
+/** Who holds the case right now, and the controls to claim, assign or release it. */
+function HolderPanel({ app, meId, showControls }: { app: Detail; meId?: string; showControls: boolean }) {
+  return (
+    <Panel title="Who has this case">
+      <div className="space-y-3 px-5 py-4">
+        <OwnerBadge owner={app.owner} meId={meId} />
+        {showControls && <CaseHolderControls app={app} layout="stack" />}
+      </div>
+    </Panel>
+  );
 }

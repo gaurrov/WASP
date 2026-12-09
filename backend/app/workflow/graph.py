@@ -27,6 +27,7 @@ from app.audit import record_event
 from app.db import SessionLocal
 from app.models import Application, Document, Finding
 from app.models.enums import ApplicationStatus, FindingStatus, ProcessingStatus, WorkflowRoute
+from app.queues import clear_stale_assignment
 from app.routing import ROUTE_STAGES
 from app.rules.engine import active_rules, evaluate
 from app.workflow.affected import affected_rule_codes, changed_documents, document_snapshot
@@ -116,6 +117,7 @@ def evaluate_rules(state: CaseState) -> CaseState:
             ladder[1] if all(s in CLEAN for s in statuses) else ApplicationStatus.NEEDS_REVIEW
         )
         round_no = state.get("round", 0) + 1
+        clear_stale_assignment(db, application, None)
         record_event(
             db,
             "application_evaluated",
@@ -149,6 +151,7 @@ def request_clarification(state: CaseState) -> CaseState:
             "requested_by": event["actor_id"],
             "requested_at": datetime.now(UTC).isoformat(),
         }
+        clear_stale_assignment(db, application, uuid.UUID(event["actor_id"]))
         record_event(
             db,
             "clarification_requested",
@@ -181,6 +184,7 @@ def finalize(state: CaseState) -> CaseState:
             "decided_by": event["actor_id"],
             "decided_at": datetime.now(UTC).isoformat(),
         }
+        clear_stale_assignment(db, application, uuid.UUID(event["actor_id"]))
         record_event(
             db,
             "application_decided",
@@ -206,6 +210,7 @@ def transition_stage(state: CaseState) -> CaseState:
         if target is not None:
             previous = application.status
             application.status = target
+            clear_stale_assignment(db, application, uuid.UUID(event["actor_id"]))
             record_event(
                 db,
                 "stage_advanced" if direction == "advance_stage" else "stage_reverted",

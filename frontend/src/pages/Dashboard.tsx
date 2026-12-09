@@ -11,6 +11,7 @@ import {
   type ApplicationSummary,
   type WorkflowRoute,
 } from "../applications";
+import { canReview } from "../api";
 import { useAuth } from "../auth";
 import AlertCard from "../components/AlertCard";
 import Layout from "../components/Layout";
@@ -47,23 +48,25 @@ export const NEXT_STEP: Record<ApplicationStatus, string> = {
 
 export default function Dashboard() {
   const { user } = useAuth();
-  const isStaff = user?.role === "reviewer" || user?.role === "admin";
+  const isStaff = !!user && user.role !== "institution";
+  const rulesVisible = canReview(user?.role);
   const { data: apps = [] } = useQuery({ queryKey: ["applications"], queryFn: fetchApplications });
   const { data: alerts = [] } = useQuery({
     queryKey: ["alerts", "open"],
     queryFn: () => fetchAlerts({ status: "open" }),
   });
-  const { data: rules = [] } = useQuery({ queryKey: ["rules"], queryFn: fetchRules, enabled: isStaff });
+  const { data: rules = [] } = useQuery({ queryKey: ["rules"], queryFn: fetchRules, enabled: rulesVisible });
   const { data: analytics } = useQuery({ queryKey: ["analytics"], queryFn: fetchAnalytics, enabled: isStaff });
   if (!user) return null;
 
   const draftRules = rules.filter((r) => !r.internal && r.status !== "approved").length;
+  // Staff see the cases in their own queue that nobody else holds; institutions see everything.
+  const mine = (a: ApplicationSummary) =>
+    ["reviewer", "committee_officer"].includes(a.owner.role) &&
+    (user.role === "admin" || a.owner.role === user.role) &&
+    (!a.owner.user_id || a.owner.user_id === user.id);
   const actionable = isStaff
-    ? apps
-        .filter((a) =>
-          ["needs_review", "evc_review", "sac_shc_review", "ready_for_decision"].includes(a.status),
-        )
-        .sort((a, b) => (a.submitted_at ?? "").localeCompare(b.submitted_at ?? ""))
+    ? apps.filter(mine).sort((a, b) => (a.submitted_at ?? "").localeCompare(b.submitted_at ?? ""))
     : apps;
 
   return (
@@ -206,7 +209,7 @@ export default function Dashboard() {
             )}
           </Panel>
 
-          {isStaff && draftRules > 0 && (
+          {rulesVisible && draftRules > 0 && (
             <Panel title="Rules awaiting verification">
               <div className="px-5 py-4 text-sm">
                 <p>

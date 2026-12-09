@@ -34,6 +34,8 @@ def seed() -> None:
         users = [
             ("institution@wasp.dev", "ABC Institute Admin", UserRole.INSTITUTION, institution.id),
             ("reviewer@wasp.dev", "AICTE Reviewer", UserRole.REVIEWER, None),
+            ("reviewer2@wasp.dev", "AICTE reviewer, second", UserRole.REVIEWER, None),
+            ("committee@wasp.dev", "EVC officer", UserRole.COMMITTEE_OFFICER, None),
             ("admin@wasp.dev", "WASP Admin", UserRole.ADMIN, None),
         ]
         for email, name, role, institution_id in users:

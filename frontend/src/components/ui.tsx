@@ -2,7 +2,7 @@
 import type { ButtonHTMLAttributes, ChangeEvent, ReactNode } from "react";
 import { Link } from "react-router";
 import { ArrowLeft } from "lucide-react";
-import type { ApplicationStatus } from "../applications";
+import type { ApplicationStatus, Owner } from "../applications";
 
 const cx = (...classes: (string | false | null | undefined)[]) => classes.filter(Boolean).join(" ");
 
@@ -270,5 +270,86 @@ export function ErrorText({ children }: { children: ReactNode }) {
     <p role="alert" className="rounded-[var(--radius-control)] border border-fail/30 bg-fail-soft px-3 py-2 text-sm text-fail">
       {children}
     </p>
+  );
+}
+
+// --- Case ownership and timing ------------------------------------------------------------
+
+const OWNER_LABELS: Record<Owner["role"], string> = {
+  institution: "Institution",
+  reviewer: "Reviewer",
+  committee_officer: "Committee officer",
+  system: "WASP is checking",
+  none: "Closed",
+};
+
+export const ownerLabel = (role: Owner["role"]) => OWNER_LABELS[role];
+
+/** Who holds the case: the role, and the person's name when one is assigned. */
+export function OwnerBadge({ owner, meId }: { owner: Owner; meId?: string }) {
+  const staff = owner.role === "reviewer" || owner.role === "committee_officer";
+  const person = owner.user_id && owner.user_id === meId ? "you" : owner.name;
+  return (
+    <span className="inline-flex flex-col leading-tight">
+      <span className="text-sm font-medium">{OWNER_LABELS[owner.role]}</span>
+      {staff && (
+        <span className={cx("text-[13px]", person ? "text-muted" : "text-faint")}>
+          {person ?? "Unassigned"}
+        </span>
+      )}
+    </span>
+  );
+}
+
+const DAY_MS = 86_400_000;
+
+/** "3 days", "today": how long ago something happened. */
+export function formatAge(iso: string, now = Date.now()): string {
+  const days = Math.floor((now - new Date(iso).getTime()) / DAY_MS);
+  if (days <= 0) return "today";
+  return days === 1 ? "1 day" : `${days} days`;
+}
+
+/** A due date as relative text with a tone: overdue is red, due within two days is amber. */
+export function DueChip({ due, now = Date.now() }: { due: string | null; now?: number }) {
+  if (!due) return <span className="text-sm text-faint">No deadline</span>;
+  const days = Math.ceil((new Date(due).getTime() - now) / DAY_MS);
+  if (days < 0) {
+    const late = -days;
+    return <Pill tone="fail">Overdue by {late === 1 ? "1 day" : `${late} days`}</Pill>;
+  }
+  const text = days === 0 ? "Due today" : days === 1 ? "Due tomorrow" : `Due in ${days} days`;
+  return <Pill tone={days <= 2 ? "review" : "neutral"}>{text}</Pill>;
+}
+
+/** Tabs that switch a list between groups. Ink when selected; stamp violet is for decisions. */
+export function QueueTabs({
+  label,
+  tabs,
+  active,
+  onChange,
+}: {
+  label: string;
+  tabs: { key: string; label: string; count: number }[];
+  active: string;
+  onChange: (key: string) => void;
+}) {
+  return (
+    <div role="tablist" aria-label={label} className="mb-4 flex flex-wrap gap-1">
+      {tabs.map((t) => (
+        <button
+          key={t.key}
+          role="tab"
+          aria-selected={active === t.key}
+          onClick={() => onChange(t.key)}
+          className={cx(
+            "rounded-full px-3.5 py-1.5 text-sm transition-colors",
+            active === t.key ? "bg-ink text-white" : "text-muted hover:bg-sheet hover:text-ink",
+          )}
+        >
+          {t.label} <span className="opacity-70">{t.count}</span>
+        </button>
+      ))}
+    </div>
   );
 }

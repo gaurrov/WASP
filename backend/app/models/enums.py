@@ -4,6 +4,7 @@ from enum import StrEnum
 class UserRole(StrEnum):
     INSTITUTION = "institution"
     REVIEWER = "reviewer"
+    COMMITTEE_OFFICER = "committee_officer"
     ADMIN = "admin"
 
 

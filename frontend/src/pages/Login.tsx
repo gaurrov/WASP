@@ -7,6 +7,8 @@ import { Button, ErrorText, Field, Pill, inputClass } from "../components/ui";
 const DEMO_ACCOUNTS = [
   { label: "Institution", email: "institution@wasp.dev" },
   { label: "Reviewer", email: "reviewer@wasp.dev" },
+  { label: "Reviewer 2", email: "reviewer2@wasp.dev" },
+  { label: "Committee officer", email: "committee@wasp.dev" },
   { label: "Admin", email: "admin@wasp.dev" },
 ];
 

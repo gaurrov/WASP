@@ -26,6 +26,7 @@ from app.models.enums import (
     WorkflowRoute,
 )
 from app.monitoring.scan import OPEN as OPEN_ALERTS
+from app.queues import OwnerRole, committee_can_see, committee_visibility, owner_of
 from app.routing import derive_route
 from app.storage import get_s3
 from app.workflow.tasks import send_event
@@ -128,6 +129,15 @@ class RoutingOut(BaseModel):
     norm_note: str | None = None
 
 
+class OwnerOut(BaseModel):
+    """Whose turn it is. `user_id` and `name` are set only when a person holds the case, and are
+    never sent to institutions."""
+
+    role: OwnerRole
+    user_id: uuid.UUID | None = None
+    name: str | None = None
+
+
 class ApplicationSummary(BaseModel):
     id: uuid.UUID
     institution_id: uuid.UUID
@@ -137,6 +147,7 @@ class ApplicationSummary(BaseModel):
     academic_year: str
     workflow_route: WorkflowRoute
     routing: RoutingOut | None
+    owner: OwnerOut
     status: ApplicationStatus
     submitted_at: datetime | None
     created_at: datetime
@@ -161,6 +172,8 @@ def load_application(db: Session, application_id: uuid.UUID, user: User) -> Appl
     if user.role == UserRole.INSTITUTION and application.institution_id != user.institution_id:
         raise HTTPException(status_code=404, detail="Application not found")
     if user.role == UserRole.REVIEWER and application.status == ApplicationStatus.DRAFT:
+        raise HTTPException(status_code=404, detail="Application not found")
+    if user.role == UserRole.COMMITTEE_OFFICER and not committee_can_see(db, application, user):
         raise HTTPException(status_code=404, detail="Application not found")
     return application
 
@@ -203,8 +216,18 @@ def current_documents(db: Session, application_id: uuid.UUID) -> list[Document]:
     )
 
 
-def to_summary(application: Application, institution_name: str, doc_count: int) -> dict:
+def to_summary(
+    application: Application, institution_name: str, doc_count: int, viewer: User
+) -> dict:
+    held = owner_of(application)
+    # The owner's role is public; the person holding the case is not shown to institutions.
+    owner = (
+        OwnerOut(role=held.role)
+        if viewer.role == UserRole.INSTITUTION
+        else OwnerOut(role=held.role, user_id=held.user_id, name=held.name)
+    )
     return {
+        "owner": owner,
         "id": application.id,
         "institution_id": application.institution_id,
         "institution_name": institution_name,
@@ -220,7 +243,7 @@ def to_summary(application: Application, institution_name: str, doc_count: int) 
     }
 
 
-def build_detail(db: Session, application: Application) -> ApplicationDetail:
+def build_detail(db: Session, application: Application, viewer: User) -> ApplicationDetail:
     docs = current_documents(db, application.id)
     counts: dict[DocumentType, int] = {}
     for d in docs:
@@ -258,7 +281,7 @@ def build_detail(db: Session, application: Application) -> ApplicationDetail:
 
     institution = db.get(Institution, application.institution_id)
     return ApplicationDetail(
-        **to_summary(application, institution.name, len(docs)),
+        **to_summary(application, institution.name, len(docs), viewer),
         declared=DeclaredValues(**application.declared),
         documents=documents,
         checklist=checklist,
@@ -336,7 +359,7 @@ def create_application(body: ApplicationCreate, user: InstitutionUser, db: DB) -
         provisional=decision.provisional,
     )
     db.commit()
-    return build_detail(db, application)
+    return build_detail(db, application, user)
 
 
 @router.get("/applications", response_model=list[ApplicationSummary])
@@ -355,7 +378,9 @@ def list_applications(user: CurrentUser, db: DB) -> list[dict]:
         query = query.where(Application.institution_id == user.institution_id)
     elif user.role == UserRole.REVIEWER:
         query = query.where(Application.status != ApplicationStatus.DRAFT)
-    return [to_summary(a, name, n) for a, name, n in db.execute(query)]
+    elif user.role == UserRole.COMMITTEE_OFFICER:
+        query = query.where(committee_visibility(user))
+    return [to_summary(a, name, n, user) for a, name, n in db.execute(query)]
 
 
 class AgeingBucketOut(BaseModel):
@@ -382,17 +407,21 @@ class AnalyticsOut(BaseModel):
 
 @router.get("/applications/analytics", response_model=AnalyticsOut)
 def get_applications_analytics(
-    _: Annotated[User, Depends(require_roles(UserRole.REVIEWER, UserRole.ADMIN))],
+    user: Annotated[
+        User,
+        Depends(require_roles(UserRole.REVIEWER, UserRole.COMMITTEE_OFFICER, UserRole.ADMIN)),
+    ],
     db: DB,
 ) -> AnalyticsOut:
     """Submitted applications by stage and route, pending ones by age, and counts by state."""
-    rows = list(
-        db.execute(
-            select(Application, Institution.state)
-            .join(Institution, Institution.id == Application.institution_id)
-            .where(Application.status != ApplicationStatus.DRAFT)
-        )
+    query = (
+        select(Application, Institution.state)
+        .join(Institution, Institution.id == Application.institution_id)
+        .where(Application.status != ApplicationStatus.DRAFT)
     )
+    if user.role == UserRole.COMMITTEE_OFFICER:
+        query = query.where(committee_visibility(user))
+    rows = list(db.execute(query))
     now = datetime.now(UTC)
     by_stage: dict[str, int] = {}
     by_route: dict[str, int] = {}
@@ -448,7 +477,7 @@ def get_applications_analytics(
 
 @router.get("/applications/{application_id}", response_model=ApplicationDetail)
 def get_application(application_id: uuid.UUID, user: CurrentUser, db: DB) -> ApplicationDetail:
-    return build_detail(db, load_application(db, application_id, user))
+    return build_detail(db, load_application(db, application_id, user), user)
 
 
 @router.post(
@@ -597,4 +626,4 @@ def submit_application(
     # Starts the case workflow, or resumes it where it waits for the institution.
     send_event(application.id, {"type": "resubmitted"} if resubmission else None)
     db.refresh(application)  # the workflow may already have run (eager mode in tests)
-    return build_detail(db, application)
+    return build_detail(db, application, user)

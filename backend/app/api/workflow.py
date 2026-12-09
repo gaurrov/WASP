@@ -29,6 +29,7 @@ from app.models.enums import (
     UserRole,
     WorkflowRoute,
 )
+from app.queues import COMMITTEE_STAGES, INTERNAL_EVENTS
 from app.rules.engine import active_rules
 from app.workflow import runner
 from app.workflow.graph import stage_neighbors
@@ -39,6 +40,9 @@ router = APIRouter(tags=["workflow"])
 
 DB = Annotated[Session, Depends(get_db)]
 Staff = Annotated[User, Depends(require_roles(UserRole.REVIEWER, UserRole.ADMIN))]
+StageActor = Annotated[
+    User, Depends(require_roles(UserRole.REVIEWER, UserRole.COMMITTEE_OFFICER, UserRole.ADMIN))
+]
 OPEN = {FindingStatus.FAIL, FindingStatus.NEEDS_REVIEW, FindingStatus.UNABLE_TO_DETERMINE}
 
 
@@ -117,11 +121,10 @@ def get_workflow(application_id: uuid.UUID, user: CurrentUser, db: DB) -> Workfl
     application = load_application(db, application_id, user)
     case = runner.status(application.id)
     names = {u.id: u.full_name for u in db.scalars(select(User))}
-    events = db.scalars(
-        select(WorkflowEvent)
-        .where(WorkflowEvent.application_id == application.id)
-        .order_by(WorkflowEvent.created_at)
-    )
+    query = select(WorkflowEvent).where(WorkflowEvent.application_id == application.id)
+    if user.role == UserRole.INSTITUTION:  # staffing events are internal
+        query = query.where(WorkflowEvent.event_type.not_in(INTERNAL_EVENTS))
+    events = db.scalars(query.order_by(WorkflowEvent.created_at))
     unreviewed, confirmed = review_state(db, application)
     prev_stage, next_stage = stage_neighbors(application)
     return WorkflowOut(
@@ -212,13 +215,18 @@ def request_clarification(
 
 @router.post("/applications/{application_id}/stage", status_code=202)
 def update_stage(
-    application_id: uuid.UUID, body: StageActionIn, user: Staff, db: DB
+    application_id: uuid.UUID, body: StageActionIn, user: StageActor, db: DB
 ) -> dict[str, str]:
     """Move to the next committee stage on the route (EVC, SAC/SHC, final), or back one stage.
 
-    Both directions need a reason, which goes into the audit trail.
+    Both directions need a reason, which goes into the audit trail. A committee officer may only
+    act from a committee stage: scrutiny and the final decision stay with reviewers.
     """
     application = load_application(db, application_id, user)
+    if user.role == UserRole.COMMITTEE_OFFICER and application.status not in COMMITTEE_STAGES:
+        raise HTTPException(
+            status_code=403, detail="Committee officers can only act on a committee stage"
+        )
     require_waiting_for_reviewer(application)
     prev_stage, next_stage = stage_neighbors(application)
     if body.action == "advance":

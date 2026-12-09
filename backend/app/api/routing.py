@@ -172,4 +172,4 @@ def override_route(
         reason=body.reason.strip(),
     )
     db.commit()
-    return build_detail(db, application)
+    return build_detail(db, application, user)

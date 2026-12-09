@@ -102,6 +102,15 @@ export interface RoutingInfo {
   norm_note: string | null;
 }
 
+export type OwnerRole = "institution" | "reviewer" | "committee_officer" | "system" | "none";
+
+/** Whose turn it is. The person is set only for staff, and only when someone holds the case. */
+export interface Owner {
+  role: OwnerRole;
+  user_id: string | null;
+  name: string | null;
+}
+
 export interface ApplicationSummary {
   id: string;
   institution_id: string;
@@ -112,6 +121,7 @@ export interface ApplicationSummary {
   workflow_route: WorkflowRoute;
   /** Null for applications created before automatic routing. */
   routing: RoutingInfo | null;
+  owner: Owner;
   status: ApplicationStatus;
   submitted_at: string | null;
   created_at: string;
@@ -191,6 +201,42 @@ export interface RoutingRule {
 }
 
 export const fetchRoutingRules = () => api<RoutingRule[]>("/routing/rules");
+
+// --- Queues and assignment ---------------------------------------------------------------
+
+export interface QueueItem extends ApplicationSummary {
+  due_at: string | null;
+  waiting_since: string;
+}
+
+export interface QueueGroup {
+  key: string;
+  label: string;
+  items: QueueItem[];
+}
+
+export interface Queues {
+  view: "staff" | "institution";
+  groups: QueueGroup[];
+}
+
+export interface StaffUser {
+  id: string;
+  full_name: string;
+  role: "reviewer" | "committee_officer" | "admin";
+}
+
+export const fetchQueues = () => api<Queues>("/queues");
+export const fetchStaff = () => api<StaffUser[]>("/users");
+export const claimCase = (id: string) =>
+  api<ApplicationSummary>(`/applications/${id}/claim`, { method: "POST" });
+export const unassignCase = (id: string) =>
+  api<ApplicationSummary>(`/applications/${id}/unassign`, { method: "POST" });
+export const assignCase = (id: string, userId: string, note?: string) =>
+  apiJson<ApplicationSummary>(`/applications/${id}/assign`, "POST", {
+    user_id: userId,
+    note: note || null,
+  });
 
 export const submitApplication = (id: string) =>
   api<ApplicationDetail>(`/applications/${id}/submit`, { method: "POST" });

@@ -3,9 +3,15 @@ import { BellRing, BookOpen, FolderOpen, LayoutGrid, LogOut, Scale } from "lucid
 import type { ReactNode } from "react";
 import { Link, NavLink } from "react-router";
 import { fetchAlertSummary } from "../applications";
+import { canReview } from "../api";
 import { useAuth } from "../auth";
 
-const ROLE_LABEL = { institution: "Institution", reviewer: "AICTE reviewer", admin: "Administrator" };
+const ROLE_LABEL = {
+  institution: "Institution",
+  reviewer: "AICTE reviewer",
+  committee_officer: "Committee officer",
+  admin: "Administrator",
+};
 
 /** WASP mark: a case-file seal. */
 export function Mark({ className = "size-8" }: { className?: string }) {
@@ -35,12 +41,13 @@ export default function Layout({ children }: { children: ReactNode }) {
   });
   if (!user) return null;
 
-  const isStaff = user.role !== "institution";
+  const queueLabels = { institution: "Applications", committee_officer: "My queue" } as Record<string, string>;
+  const queueLabel = queueLabels[user.role] ?? "Work queue";
   const items = [
     { to: "/", label: "Overview", icon: LayoutGrid, end: true },
-    { to: "/applications", label: isStaff ? "Review queue" : "Applications", icon: FolderOpen },
+    { to: "/applications", label: queueLabel, icon: FolderOpen },
     { to: "/alerts", label: "Alerts", icon: BellRing, count: summary?.open, urgent: !!summary?.critical },
-    ...(isStaff
+    ...(canReview(user.role)
       ? [
           { to: "/rules", label: "Rules", icon: Scale },
           { to: "/handbook", label: "Handbook", icon: BookOpen },
