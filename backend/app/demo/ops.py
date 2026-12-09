@@ -17,8 +17,8 @@ from app import synthetic
 from app.config import get_settings
 from app.db import SessionLocal, engine
 from app.demo.client import ACCOUNTS, API, Client
-from app.models import ComplianceRule, RegulatorySource
-from app.models.enums import RuleStatus
+from app.models import ComplianceRule, RegulatorySource, User
+from app.models.enums import RuleStatus, UserRole
 from app.monitoring.tasks import BEAT_HEARTBEAT_KEY
 from app.storage import get_s3
 
@@ -197,6 +197,25 @@ def preflight() -> bool:
         assert dead == 0, f"{dead} notification(s) are dead: retry them in Notifications > Delivery"
         return f"{backlog} waiting to send, {dead} dead, {counts.get(DeliveryStatus.SENT, 0)} sent"
 
+    def committee():
+        from app.milestones import template_for
+
+        missing = [s for s in ("evc_review", "sac_shc_review") if template_for(s) is None]
+        assert not missing, f"no stage template for {missing}: check app/stages.yaml"
+        with SessionLocal() as db:
+            officers = db.scalar(
+                select(func.count())
+                .select_from(User)
+                .where(User.role == UserRole.COMMITTEE_OFFICER, User.is_active)
+            )
+        assert officers, "no active committee officer: run `python -m app.seed`"
+        return f"stage templates loaded, {officers} committee officer(s)"
+
+    def public_portal():
+        res = httpx.get(f"{API.rsplit('/api', 1)[0]}/api/public/stats", timeout=10)
+        assert res.status_code == 200, f"/api/public/stats answered {res.status_code}"
+        return f"{res.json()['approved_institutions']} approved institution(s) listed"
+
     def dev_mode():
         assert get_settings().env == "dev", "simulated-date scans need WASP_ENV=dev"
 
@@ -210,7 +229,9 @@ def preflight() -> bool:
     check("Embedding model offline", embeddings_offline)
     check("Demo accounts", accounts)
     check("Rules", rules)
+    check("Committee stages", committee)
     check("Notification outbox", outbox, critical=False)
+    check("Public portal", public_portal)
     check("Handbook", handbook, critical=False)
     check("Demo documents", demo_files)
     check("Dev mode", dev_mode, critical=False)
