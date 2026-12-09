@@ -29,6 +29,7 @@ from app.db import SessionLocal, engine  # noqa: E402
 from app.main import app  # noqa: E402
 from app.models import Base, Institution, User  # noqa: E402
 from app.models.enums import UserRole  # noqa: E402
+from app.notifications.channels import MemoryOutageFlag, set_outage_flag  # noqa: E402
 from app.ratelimit import MemoryStore, set_store  # noqa: E402
 from app.rules.engine import sync_rules  # noqa: E402
 from app.storage import ensure_bucket  # noqa: E402
@@ -69,6 +70,14 @@ def rate_limit_store() -> Iterator[MemoryStore]:
     store = MemoryStore()
     set_store(store)
     yield store
+
+
+@pytest.fixture(autouse=True)
+def outage_flag() -> Iterator[MemoryOutageFlag]:
+    """The simulated mailbox outage lives in memory per test, never in the shared Redis."""
+    flag = MemoryOutageFlag()
+    set_outage_flag(flag)
+    yield flag
 
 
 @pytest.fixture

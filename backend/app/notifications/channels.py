@@ -33,20 +33,57 @@ class Channel(Protocol):
     def send(self, message: Message) -> None: ...
 
 
+class OutageFlag(Protocol):
+    def get(self) -> bool: ...
+
+    def set(self, broken: bool) -> None: ...
+
+
+class RedisOutageFlag:
+    """Shared through Redis so the API process and the Celery worker see the same switch."""
+
+    def get(self) -> bool:
+        try:  # fail open (no outage) if Redis can't be reached
+            return bool(redis.Redis.from_url(get_settings().redis_url).get(OUTAGE_KEY))
+        except redis.RedisError:
+            return False
+
+    def set(self, broken: bool) -> None:
+        client = redis.Redis.from_url(get_settings().redis_url)
+        if broken:
+            client.set(OUTAGE_KEY, "1")
+        else:
+            client.delete(OUTAGE_KEY)
+
+
+class MemoryOutageFlag:
+    """In-process switch for tests, so they never touch (or leave behind) the dev stack's flag."""
+
+    def __init__(self) -> None:
+        self.broken = False
+
+    def get(self) -> bool:
+        return self.broken
+
+    def set(self, broken: bool) -> None:
+        self.broken = broken
+
+
+_outage_flag: OutageFlag = RedisOutageFlag()
+
+
+def set_outage_flag(flag: OutageFlag) -> None:
+    global _outage_flag
+    _outage_flag = flag
+
+
 def outage_active() -> bool:
-    """Whether the simulated outage is on. Fails open (no outage) if Redis can't be reached."""
-    try:
-        return bool(redis.Redis.from_url(get_settings().redis_url).get(OUTAGE_KEY))
-    except redis.RedisError:
-        return False
+    """Whether the simulated dev-mailbox outage is on."""
+    return _outage_flag.get()
 
 
 def set_outage(broken: bool) -> None:
-    client = redis.Redis.from_url(get_settings().redis_url)
-    if broken:
-        client.set(OUTAGE_KEY, "1")
-    else:
-        client.delete(OUTAGE_KEY)
+    _outage_flag.set(broken)
 
 
 class DevMailbox:
