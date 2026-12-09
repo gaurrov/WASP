@@ -148,7 +148,7 @@ function SummaryView({ data }: { data: NonNullable<ReturnType<typeof useQuery<Aw
   const failures = data.notification_failures;
   return (
     <div className="space-y-8">
-      <div className="grid gap-8 lg:grid-cols-2">
+      <div className="grid grid-cols-1 gap-8 lg:grid-cols-2">
         <Panel title="Average days in each stage">
           <table className="w-full text-left">
             <thead className="border-b text-sm text-muted">

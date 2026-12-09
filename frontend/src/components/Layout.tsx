@@ -141,8 +141,8 @@ export default function Layout({ children }: { children: ReactNode }) {
               </span>
             )}
           </Link>
-          <span className="truncate text-muted">{user.full_name}</span>
-          <button onClick={logout} className="text-muted hover:text-ink">
+          <span className="min-w-0 truncate text-muted">{user.full_name}</span>
+          <button onClick={logout} className="whitespace-nowrap text-muted hover:text-ink">
             Sign out
           </button>
         </div>

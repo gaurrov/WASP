@@ -16,7 +16,7 @@ function TaskRow({ item, showInstitution }: { item: TaskItem; showInstitution: b
           <p className="truncate text-sm text-muted">
             {showInstitution ? `${item.institution_name}, ` : ""}
             {item.application_label}
-            {item.owner.role !== "institution" && (
+            {item.owner.role !== "institution" && item.owner.role !== "none" && (
               <>
                 <span className="mx-2 text-rule-strong" aria-hidden>
                   |

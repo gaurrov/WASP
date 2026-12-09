@@ -106,7 +106,7 @@ export default function Dashboard() {
       )}
 
       {isStaff && analytics && (
-        <div className="mb-8 grid gap-8 lg:grid-cols-2">
+        <div className="mb-8 grid grid-cols-1 gap-8 lg:grid-cols-2">
           <Panel
             title="Pending applications by age"
             actions={
@@ -177,7 +177,7 @@ export default function Dashboard() {
         </div>
       )}
 
-      <div className="grid items-start gap-8 lg:grid-cols-[1.45fr_1fr]">
+      <div className="grid grid-cols-1 items-start gap-8 lg:grid-cols-[1.45fr_1fr]">
         <div className="space-y-8">
           <TaskList />
           {!isStaff && (

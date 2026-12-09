@@ -275,8 +275,19 @@ SLA_ALERT_TYPES = ("review_sla", "committee_stage_sla")
 STATUS_ORDER = {s.value: i for i, s in enumerate(ApplicationStatus)}
 
 
+STAGE_LABELS = {
+    "submitted": "Reading documents",
+    "processing": "Reading documents",
+    "needs_review": "Scrutiny",
+    "clarification_requested": "With the institution (clarification)",
+    "evc_review": "Expert visit committee",
+    "sac_shc_review": "Hearing committee",
+    "ready_for_decision": "Awaiting decision",
+}
+
+
 def status_label(value: str) -> str:
-    return value.replace("_", " ").capitalize()
+    return STAGE_LABELS.get(value, value.replace("_", " ").capitalize())
 
 
 def average_days_per_stage(
@@ -301,8 +312,8 @@ def average_days_per_stage(
     spent: dict[str, list[float]] = {}
     for steps in timeline.values():
         for (status, start), nxt in zip(steps, [*steps[1:], None], strict=True):
-            if nxt is None and status in final:
-                continue
+            if status == ApplicationStatus.DRAFT.value or (nxt is None and status in final):
+                continue  # time spent drafting is the institution's, not a stage of the process
             end = nxt[1] if nxt else now
             spent.setdefault(status, []).append(max((end - start).total_seconds(), 0) / 86_400)
     return [
