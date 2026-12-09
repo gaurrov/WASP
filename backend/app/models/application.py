@@ -19,6 +19,9 @@ class Application(IdMixin, TimestampMixin, Base):
     workflow_route: Mapped[WorkflowRoute] = mapped_column(
         str_enum(WorkflowRoute), default=WorkflowRoute.SCRUTINY_ONLY
     )
+    # How the route was derived: {rule_code, version, reason, derived_at, overridden_by,
+    # override_reason, provisional, ...}. Null for applications created before automatic routing.
+    routing: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
     status: Mapped[ApplicationStatus] = mapped_column(
         str_enum(ApplicationStatus), default=ApplicationStatus.DRAFT, index=True
     )

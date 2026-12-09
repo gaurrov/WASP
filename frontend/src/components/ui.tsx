@@ -29,8 +29,14 @@ export function formatValue(value: unknown): string {
 }
 
 /** A human-readable case reference, e.g. "EoA/2026-27/2944A6". */
+const TYPE_CODES: Record<string, string> = {
+  extension_of_approval: "EoA",
+  increase_in_intake: "IiI",
+  new_programme: "NewProg",
+};
+
 export function caseRef(app: { id: string; application_type: string; academic_year: string }) {
-  const type = app.application_type === "extension_of_approval" ? "EoA" : app.application_type;
+  const type = TYPE_CODES[app.application_type] ?? app.application_type;
   return `${type}/${app.academic_year}/${app.id.slice(0, 6).toUpperCase()}`;
 }
 

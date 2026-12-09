@@ -27,28 +27,11 @@ from app.audit import record_event
 from app.db import SessionLocal
 from app.models import Application, Document, Finding
 from app.models.enums import ApplicationStatus, FindingStatus, ProcessingStatus, WorkflowRoute
+from app.routing import ROUTE_STAGES
 from app.rules.engine import active_rules, evaluate
 from app.workflow.affected import affected_rule_codes, changed_documents, document_snapshot
 
 CLEAN = {FindingStatus.PASS, FindingStatus.NOT_APPLICABLE}
-
-ROUTE_STAGES: dict[WorkflowRoute, list[ApplicationStatus]] = {
-    WorkflowRoute.SCRUTINY_ONLY: [
-        ApplicationStatus.NEEDS_REVIEW,
-        ApplicationStatus.READY_FOR_DECISION,
-    ],
-    WorkflowRoute.SCRUTINY_EVC: [
-        ApplicationStatus.NEEDS_REVIEW,
-        ApplicationStatus.EVC_REVIEW,
-        ApplicationStatus.READY_FOR_DECISION,
-    ],
-    WorkflowRoute.EVC_SAC_SHC: [
-        ApplicationStatus.NEEDS_REVIEW,
-        ApplicationStatus.EVC_REVIEW,
-        ApplicationStatus.SAC_SHC_REVIEW,
-        ApplicationStatus.READY_FOR_DECISION,
-    ],
-}
 
 
 def stage_neighbors(

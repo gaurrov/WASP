@@ -1,0 +1,78 @@
+# Routing rules: which approval route an application follows. Read by app/routing.py.
+#
+# ILLUSTRATIVE ONLY. Which application types need an EVC visit, and at what intake, is NOT taken
+# from the APH 2024-27 (it is not loaded). Every entry carries a norm_note saying so, and the
+# application shows "provisional routing" until an admin verifies the mapping against a clause.
+#
+# Fields
+#   code, version  identity. Published versions are immutable: to change logic or numbers add
+#                  `version: 2` and leave version 1 in place. Latest active version of a code wins.
+#   status         active | draft (draft entries are listed but never selected)
+#   priority       higher wins when several entries match
+#   applies_to     application_type (required); when: [{field, op, value}] on declared values
+#                  (op: gte, gt, lte, lt, eq); states: [..] limits to institutions in those states
+#   route          scrutiny_only | scrutiny_evc | evc_sac_shc
+#   reason         plain-language explanation shown to the applicant and reviewers
+#   norm_note      why this mapping is unverified
+
+- code: ROUTE-EXT-001
+  version: 1
+  status: active
+  priority: 10
+  applies_to: {application_type: extension_of_approval}
+  route: scrutiny_only
+  reason: >
+    An extension of approval for an existing programme is checked on documents alone.
+  norm_note: >
+    Illustrative mapping. Not yet verified against the APH 2024-27 clause on which applications
+    need an expert visit.
+
+- code: ROUTE-EXT-002
+  version: 1
+  status: active
+  priority: 20
+  applies_to:
+    application_type: extension_of_approval
+    when: [{field: sanctioned_intake, op: gte, value: 300}]
+  route: scrutiny_evc
+  reason: >
+    The declared intake is 300 or more, so an expert visit follows scrutiny.
+  norm_note: >
+    The threshold of 300 is a placeholder chosen for the demo, not an AICTE figure. Verify or
+    replace it with a new version once the handbook is loaded.
+
+- code: ROUTE-INT-001
+  version: 1
+  status: active
+  priority: 10
+  applies_to: {application_type: increase_in_intake}
+  route: scrutiny_evc
+  reason: >
+    A request to increase intake needs an expert visit to confirm the extra capacity.
+  norm_note: >
+    Illustrative mapping. Not yet verified against the APH 2024-27.
+
+- code: ROUTE-NEW-001
+  version: 1
+  status: active
+  priority: 10
+  applies_to: {application_type: new_programme}
+  route: evc_sac_shc
+  reason: >
+    A new programme goes through scrutiny, an expert visit and a committee hearing.
+  norm_note: >
+    Illustrative mapping. Not yet verified against the APH 2024-27.
+
+# A state-scoped example. It is a draft, so it is listed but never selected.
+- code: ROUTE-NEW-002
+  version: 1
+  status: draft
+  priority: 30
+  applies_to:
+    application_type: new_programme
+    states: [Tamil Nadu]
+  route: evc_sac_shc
+  reason: >
+    Example of a regional rule: new programmes from the listed states take the full route.
+  norm_note: >
+    Example only, kept as a draft to show the shape of a regional entry. No AICTE rule is implied.

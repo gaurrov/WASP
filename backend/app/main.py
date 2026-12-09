@@ -9,6 +9,7 @@ from app.api import (
     findings,
     health,
     regulatory,
+    routing,
     workflow,
 )
 from app.config import get_settings
@@ -31,3 +32,4 @@ app.include_router(findings.router, prefix="/api")
 app.include_router(regulatory.router, prefix="/api")
 app.include_router(workflow.router, prefix="/api")
 app.include_router(alerts.router, prefix="/api")
+app.include_router(routing.router, prefix="/api")

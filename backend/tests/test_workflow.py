@@ -175,13 +175,15 @@ def test_reviewer_document_reprocess_reevaluates(client, case):
 def test_evc_sac_shc_route_revert_analytics_and_ai_brief(client, make_user):
     institution = make_user(UserRole.INSTITUTION)
     reviewer = make_user(UserRole.REVIEWER)
+    admin = make_user(UserRole.ADMIN)
 
-    payload = {**NEW_APP, "workflow_route": "evc_sac_shc"}
     created = client.post(
-        "/api/applications", json=payload, headers=auth_headers(institution)
+        "/api/applications", json=NEW_APP, headers=auth_headers(institution)
     ).json()
     app_id = created["id"]
-    assert created["workflow_route"] == "evc_sac_shc"
+    assert created["workflow_route"] == "scrutiny_only"  # derived, not chosen by the applicant
+    override = {"route": "evc_sac_shc", "reason": "Full committee route for this test."}
+    assert post(client, admin, f"applications/{app_id}/route", override).status_code == 200
 
     client.post(f"/api/applications/{app_id}/submit", headers=auth_headers(institution))
     assert get(client, reviewer, f"applications/{app_id}")["status"] == "needs_review"

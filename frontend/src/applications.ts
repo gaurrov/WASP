@@ -90,6 +90,18 @@ export interface DocumentDetail {
   facts: Fact[];
 }
 
+export interface RoutingInfo {
+  rule_code: string | null;
+  version: number | null;
+  reason: string;
+  derived_at: string | null;
+  overridden_by: string | null;
+  overridden_by_name: string | null;
+  override_reason: string | null;
+  provisional: boolean;
+  norm_note: string | null;
+}
+
 export interface ApplicationSummary {
   id: string;
   institution_id: string;
@@ -98,6 +110,8 @@ export interface ApplicationSummary {
   application_type_label: string;
   academic_year: string;
   workflow_route: WorkflowRoute;
+  /** Null for applications created before automatic routing. */
+  routing: RoutingInfo | null;
   status: ApplicationStatus;
   submitted_at: string | null;
   created_at: string;
@@ -138,9 +152,45 @@ export const fetchAnalytics = () => api<Analytics>("/applications/analytics");
 export const createApplication = (body: {
   application_type: string;
   academic_year: string;
-  workflow_route?: WorkflowRoute;
   declared: DeclaredValues;
 }) => apiJson<ApplicationDetail>("/applications", "POST", body);
+
+// --- Routing ----------------------------------------------------------------------------
+
+export interface RoutePreview {
+  route: WorkflowRoute;
+  stages: ApplicationStatus[];
+  rule_code: string | null;
+  version: number | null;
+  reason: string;
+  provisional: boolean;
+  norm_note: string;
+}
+
+export const previewRoute = (body: {
+  application_type: string;
+  academic_year?: string;
+  declared: { programme?: string; sanctioned_intake?: number; faculty_count?: number };
+}) => apiJson<RoutePreview>("/routing/preview", "POST", body);
+
+export const overrideRoute = (id: string, body: { route: WorkflowRoute; reason: string }) =>
+  apiJson<ApplicationDetail>(`/applications/${id}/route`, "POST", body);
+
+export interface RoutingRule {
+  code: string;
+  version: number;
+  status: string;
+  priority: number;
+  application_type: string;
+  conditions: string[];
+  states: string[];
+  route: WorkflowRoute;
+  reason: string;
+  provisional: boolean;
+  norm_note: string;
+}
+
+export const fetchRoutingRules = () => api<RoutingRule[]>("/routing/rules");
 
 export const submitApplication = (id: string) =>
   api<ApplicationDetail>(`/applications/${id}/submit`, { method: "POST" });

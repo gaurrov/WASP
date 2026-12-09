@@ -19,6 +19,7 @@ import { useAuth } from "../auth";
 import AlertCard from "../components/AlertCard";
 import FindingsPanel from "../components/FindingsPanel";
 import Layout from "../components/Layout";
+import { RouteSummary } from "../components/RoutePanel";
 import {
   Button,
   ErrorText,
@@ -280,6 +281,7 @@ export default function ApplicationDetail() {
         <aside className="space-y-6 lg:sticky lg:top-8">
           {canEdit && <SubmitPanel app={app} onSubmit={onSubmit} disabled={submit.isPending || busy} />}
           <NextStep app={app} workflow={workflow} />
+          <RouteSummary app={app} canChange={user?.role === "admin"} />
           <Panel title="Declared by the institution">
             <dl className="divide-y text-[15px]">
               {[

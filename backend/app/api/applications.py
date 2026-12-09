@@ -26,6 +26,7 @@ from app.models.enums import (
     WorkflowRoute,
 )
 from app.monitoring.scan import OPEN as OPEN_ALERTS
+from app.routing import derive_route
 from app.storage import get_s3
 from app.workflow.tasks import send_event
 
@@ -69,9 +70,10 @@ class DeclaredValues(BaseModel):
 
 
 class ApplicationCreate(BaseModel):
+    """The route is derived by app/routing.py; a `workflow_route` sent by the client is ignored."""
+
     application_type: str
     academic_year: str
-    workflow_route: WorkflowRoute = WorkflowRoute.SCRUTINY_ONLY
     declared: DeclaredValues
 
     @field_validator("application_type")
@@ -114,6 +116,18 @@ class ChecklistStatus(ChecklistItemOut):
     satisfied: bool
 
 
+class RoutingOut(BaseModel):
+    rule_code: str | None = None
+    version: int | None = None
+    reason: str
+    derived_at: datetime | None = None
+    overridden_by: str | None = None
+    overridden_by_name: str | None = None
+    override_reason: str | None = None
+    provisional: bool = True
+    norm_note: str | None = None
+
+
 class ApplicationSummary(BaseModel):
     id: uuid.UUID
     institution_id: uuid.UUID
@@ -122,6 +136,7 @@ class ApplicationSummary(BaseModel):
     application_type_label: str
     academic_year: str
     workflow_route: WorkflowRoute
+    routing: RoutingOut | None
     status: ApplicationStatus
     submitted_at: datetime | None
     created_at: datetime
@@ -197,6 +212,7 @@ def to_summary(application: Application, institution_name: str, doc_count: int) 
         "application_type_label": APPLICATION_TYPES[application.application_type].label,
         "academic_year": application.academic_year,
         "workflow_route": application.workflow_route,
+        "routing": application.routing,
         "status": application.status,
         "submitted_at": application.submitted_at,
         "created_at": application.created_at,
@@ -287,12 +303,16 @@ def list_application_types(_: CurrentUser) -> list[ApplicationTypeOut]:
 
 @router.post("/applications", response_model=ApplicationDetail, status_code=201)
 def create_application(body: ApplicationCreate, user: InstitutionUser, db: DB) -> ApplicationDetail:
+    institution = db.get(Institution, user.institution_id)
+    declared = body.declared.model_dump()
+    decision = derive_route(body.application_type, declared, institution.state)
     application = Application(
         institution_id=user.institution_id,
         application_type=body.application_type,
         academic_year=body.academic_year,
-        workflow_route=body.workflow_route,
-        declared=body.declared.model_dump(),
+        workflow_route=decision.route,
+        routing=decision.as_record(),
+        declared=declared,
         status=ApplicationStatus.DRAFT,
     )
     db.add(application)
@@ -303,6 +323,17 @@ def create_application(body: ApplicationCreate, user: InstitutionUser, db: DB) -
         application_id=application.id,
         actor_id=user.id,
         to_status=ApplicationStatus.DRAFT,
+    )
+    record_event(
+        db,
+        "route_assigned",
+        application_id=application.id,
+        actor_id=user.id,
+        route=decision.route.value,
+        rule_code=decision.rule_code,
+        version=decision.version,
+        reason=decision.reason,
+        provisional=decision.provisional,
     )
     db.commit()
     return build_detail(db, application)
