@@ -11,6 +11,7 @@ export interface User {
   full_name: string;
   role: Role;
   institution_id: string | null;
+  region?: string | null;
 }
 
 export class ApiError extends Error {

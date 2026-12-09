@@ -15,7 +15,10 @@ import Login from "./pages/Login";
 import NewApplication from "./pages/NewApplication";
 import NotFound from "./pages/NotFound";
 import NotificationsPage from "./pages/NotificationsPage";
+import ReportsPage from "./pages/ReportsPage";
 import RulesPage from "./pages/RulesPage";
+import Verify from "./pages/Verify";
+import VerifyInstitution from "./pages/VerifyInstitution";
 
 // A 4xx answer is final (missing, forbidden, invalid): retrying it only makes people wait.
 const queryClient = new QueryClient({
@@ -37,6 +40,8 @@ createRoot(document.getElementById("root")!).render(
         <BrowserRouter>
           <Routes>
             <Route path="/login" element={<Login />} />
+            <Route path="/verify" element={<Verify />} />
+            <Route path="/verify/:aicteId" element={<VerifyInstitution />} />
             <Route path="/" element={<RequireAuth><Dashboard /></RequireAuth>} />
             <Route path="/applications" element={<RequireAuth><ApplicationsList /></RequireAuth>} />
             <Route path="/applications/new" element={<RequireAuth><NewApplication /></RequireAuth>} />
@@ -45,6 +50,7 @@ createRoot(document.getElementById("root")!).render(
             <Route path="/rules" element={<RequireAuth><RulesPage /></RequireAuth>} />
             <Route path="/handbook" element={<RequireAuth><HandbookPage /></RequireAuth>} />
             <Route path="/notifications" element={<RequireAuth><NotificationsPage /></RequireAuth>} />
+            <Route path="/reports" element={<RequireAuth><ReportsPage /></RequireAuth>} />
             <Route path="/alerts" element={<RequireAuth><AlertsPage /></RequireAuth>} />
             <Route path="*" element={<RequireAuth><NotFound /></RequireAuth>} />
           </Routes>
