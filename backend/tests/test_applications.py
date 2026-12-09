@@ -46,7 +46,7 @@ def upload(client, user, app_id, data, doc_type="fire_noc", filename="doc.pdf", 
 def test_create_application_starts_as_draft_with_full_checklist(application):
     assert application["status"] == "draft"
     assert application["institution_name"] == "Test Institute"
-    assert application["application_type_label"] == "Extension of Approval"
+    assert application["application_type_label"] == "Extension of approval"
     assert application["declared"]["faculty_count"] == 20
     assert "fire_noc" in application["missing_required"]
     assert "other" not in application["missing_required"]  # optional item

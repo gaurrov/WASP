@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Circle, CircleCheck, CircleDashed, FileText } from "lucide-react";
 import { useState, type ChangeEvent, type ReactNode } from "react";
 import { Link, useParams } from "react-router";
+import { ApiError } from "../api";
 import {
   EDITABLE,
   deleteDocument,
@@ -16,21 +17,31 @@ import {
   type DocumentInfo,
 } from "../applications";
 import { useAuth } from "../auth";
+import { fetchJourney } from "../journey";
 import AlertCard from "../components/AlertCard";
 import FindingsPanel from "../components/FindingsPanel";
 import Layout from "../components/Layout";
+import { CaseHolderControls } from "../components/CaseHolder";
+import MilestonePanel, { VisitNotice } from "../components/MilestonePanel";
+import NextActionCard from "../components/NextAction";
+import ValidityPanel from "../components/ValidityPanel";
+import { RouteSummary } from "../components/RoutePanel";
 import {
   Button,
+  CaseJourney,
+  EmptyState,
   ErrorText,
   FileButton,
   PageHeader,
   Panel,
+  OwnerBadge,
   Pill,
   StatusPill,
+  buttonClass,
   caseRef,
   formatDate,
 } from "../components/ui";
-import { CaseNotice, NextStep, Timeline } from "../components/WorkflowPanel";
+import { CaseActions, CaseNotice, Timeline } from "../components/WorkflowPanel";
 
 export default function ApplicationDetail() {
   const { id = "" } = useParams();
@@ -42,6 +53,8 @@ export default function ApplicationDetail() {
   const { data: app, isLoading, error: loadError } = useQuery({
     queryKey: ["application", id],
     queryFn: () => fetchApplication(id),
+    // A missing or hidden case answers 404 straight away; retrying it only keeps people waiting.
+    retry: (count, e) => !(e instanceof ApiError && e.status < 500) && count < 2,
     // Poll while documents are being read or checks are running.
     refetchInterval: (q) => {
       const a = q.state.data;
@@ -72,9 +85,15 @@ export default function ApplicationDetail() {
     enabled: !!app && app.status !== "draft",
   });
 
+  const { data: journey, isLoading: journeyLoading, error: journeyError } = useQuery({
+    queryKey: ["journey", id],
+    queryFn: () => fetchJourney(id),
+    enabled: !!app,
+  });
+
   const refresh = () => {
     queryClient.invalidateQueries({ queryKey: ["alerts"] });
-    for (const key of ["application", "workflow", "findings"]) {
+    for (const key of ["application", "workflow", "findings", "journey", "next-action", "document-validity"]) {
       queryClient.invalidateQueries({ queryKey: [key, id] });
     }
     queryClient.invalidateQueries({ queryKey: ["applications"] });
@@ -104,11 +123,34 @@ export default function ApplicationDetail() {
     onError: (e) => setError(e.message),
   });
 
-  if (isLoading) return <Layout>Loading application…</Layout>;
+  if (isLoading) {
+    return (
+      <Layout>
+        <p className="text-muted" role="status">
+          Loading application…
+        </p>
+      </Layout>
+    );
+  }
+  if (loadError instanceof ApiError && loadError.status === 404) {
+    return (
+      <Layout>
+        <EmptyState
+          title="We can't find that application"
+          body="It may have been removed, or it isn't one you have access to. Check the link, or go back to your list."
+          action={
+            <Link to="/applications" className={buttonClass("primary")}>
+              Back to {user?.role === "institution" ? "applications" : "the queue"}
+            </Link>
+          }
+        />
+      </Layout>
+    );
+  }
   if (loadError || !app) {
     return (
       <Layout>
-        <ErrorText>{loadError?.message ?? "This application doesn't exist or isn't visible to you."}</ErrorText>
+        <ErrorText>{loadError?.message ?? "This application could not be loaded."}</ErrorText>
       </Layout>
     );
   }
@@ -149,7 +191,7 @@ export default function ApplicationDetail() {
   return (
     <Layout>
       <PageHeader
-        back={{ to: "/applications", label: isInstitution ? "Applications" : "Review queue" }}
+        back={{ to: "/applications", label: isInstitution ? "Applications" : user?.role === "committee_officer" ? "My queue" : "Work queue" }}
         title={
           <span className="flex flex-wrap items-center gap-x-3 gap-y-2">
             {isInstitution ? `${app.application_type_label} ${app.academic_year}` : app.institution_name}
@@ -181,9 +223,39 @@ export default function ApplicationDetail() {
         </div>
       )}
 
+      <Panel
+        title="Where this case is"
+        className="mb-8"
+        actions={
+          journey && (
+            <span className="flex flex-wrap items-center gap-3">
+              <Pill tone="info">{journey.route_label}</Pill>
+              <OwnerBadge
+                owner={{ role: journey.owner.role, user_id: null, name: journey.owner.name }}
+                showPerson={!isInstitution}
+              />
+            </span>
+          )
+        }
+      >
+        {journeyLoading ? (
+          <p className="px-5 py-4 text-sm text-muted" role="status">
+            Loading the journey…
+          </p>
+        ) : journeyError || !journey ? (
+          <div className="px-5 py-4">
+            <ErrorText>The journey could not be loaded. Reload the page to try again.</ErrorText>
+          </div>
+        ) : (
+          <CaseJourney journey={journey} />
+        )}
+      </Panel>
+
       <div className="grid items-start gap-8 lg:grid-cols-[minmax(0,1fr)_19rem]">
         <div className="min-w-0 space-y-8">
           <CaseNotice app={app} workflow={workflow} />
+          {isInstitution && <VisitNotice app={app} />}
+          {!isInstitution && app.status !== "draft" && <MilestonePanel app={app} workflow={workflow} />}
 
           {appAlerts && appAlerts.length > 0 && (
             <Panel title="Open alerts">
@@ -274,12 +346,17 @@ export default function ApplicationDetail() {
             </ul>
           </Panel>
 
+          {(!isInstitution ? app.status !== "draft" : true) && <ValidityPanel applicationId={app.id} />}
+
           {workflow?.started && <Timeline workflow={workflow} />}
         </div>
 
         <aside className="space-y-6 lg:sticky lg:top-8">
           {canEdit && <SubmitPanel app={app} onSubmit={onSubmit} disabled={submit.isPending || busy} />}
-          <NextStep app={app} workflow={workflow} />
+          <NextActionCard applicationId={app.id} />
+          <CaseActions app={app} workflow={workflow} />
+          <HolderPanel app={app} meId={user?.id} showControls={!isInstitution} isInstitution={isInstitution} />
+          <RouteSummary app={app} canChange={user?.role === "admin"} />
           <Panel title="Declared by the institution">
             <dl className="divide-y text-[15px]">
               {[
@@ -344,7 +421,7 @@ function ChecklistGroup({
               <button
                 onClick={() => setExpanded(!expanded)}
                 aria-expanded={expanded}
-                className="py-1 text-sm font-bold text-stamp underline-offset-2 hover:underline"
+                className="py-1 text-sm font-bold text-link underline underline-offset-2 hover:text-ink-hover"
               >
                 {expanded ? "Show fewer" : `Show all ${docs.length} files${hidden < docs.length ? ` (${hidden} more)` : ""}`}
               </button>
@@ -413,7 +490,7 @@ function DocumentRow({
   return (
     <li className="flex flex-wrap items-center gap-x-3 gap-y-1 py-1 text-sm">
       <FileText size={15} className="text-faint" aria-hidden />
-      <Link to={`/documents/${doc.id}`} className="font-bold text-stamp underline-offset-2 hover:underline">
+      <Link to={`/documents/${doc.id}`} className="font-bold text-link underline underline-offset-2 hover:text-ink-hover">
         {doc.filename}
       </Link>
       <span className="text-muted">
@@ -450,4 +527,26 @@ function ChecklistMark({ uploaded, required }: { uploaded: boolean; required: bo
   if (uploaded) return <CircleCheck size={19} className="text-pass" aria-label="Uploaded" />;
   if (required) return <Circle size={19} className="text-review" aria-label="Required, missing" />;
   return <CircleDashed size={19} className="text-faint" aria-label="Optional" />;
+}
+
+/** Who holds the case right now, and the controls to claim, assign or release it. */
+function HolderPanel({
+  app,
+  meId,
+  showControls,
+  isInstitution,
+}: {
+  app: Detail;
+  meId?: string;
+  showControls: boolean;
+  isInstitution: boolean;
+}) {
+  return (
+    <Panel title="Who has this case">
+      <div className="space-y-3 px-5 py-4">
+        <OwnerBadge owner={app.owner} meId={meId} showPerson={!isInstitution} />
+        {showControls && <CaseHolderControls app={app} layout="stack" />}
+      </div>
+    </Panel>
+  );
 }

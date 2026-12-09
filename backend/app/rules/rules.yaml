@@ -20,6 +20,19 @@
     Uses the checklist in app/checklists.py, which is a placeholder. Replace it with the APH
     2024-27 document list for the application type.
 
+- code: DOC-REQ-001
+  version: 2
+  title: All required documents are submitted
+  evaluator: required_documents
+  severity: high
+  internal: true
+  applicability: {application_type: [extension_of_approval, increase_in_intake, new_programme]}
+  citation_query: list of documents to be uploaded for extension of approval
+  norm_note: >
+    Same check as version 1, extended to the illustrative increase-in-intake and new-programme
+    types. Uses the checklists in app/checklists.py, which are placeholders. Replace them with
+    the APH 2024-27 document lists.
+
 - code: DOC-TYPE-001
   version: 1
   title: Uploaded documents match their declared type

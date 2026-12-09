@@ -1,0 +1,252 @@
+"""The second demo story: an application that needs an expert visit.
+
+It runs after the main story (see `rehearse`) on the same data, and drives the real API as five
+people: the institution, a reviewer, the committee officer, an admin, and a member of the public.
+Each stage leaves the system where that part of the live demo starts, so `load --story committee
+--stage visit_booked` sets up the state used to show the visit being recorded.
+
+  intake       a 300-seat extension: the system derives the expert-visit route (not the applicant)
+  scrutiny     the reviewer clears the findings and sends the case to the committee
+  claimed      the committee officer claims it; they can't approve or reject
+  visit_booked the visit is booked for today (so it can truthfully be recorded as done today)
+  milestones   visit done, report uploaded, recommendation recorded
+  advanced     the committee officer advances the case; the reviewer now holds it
+  approved     the reviewer approves; the institution is told; nothing is stuck in the outbox
+  public       a logged-out visitor finds the institution and tracks the case
+"""
+
+import json
+import tempfile
+import time
+from dataclasses import dataclass, field
+from datetime import date
+from pathlib import Path
+
+import httpx
+import pymupdf
+
+from app import synthetic
+from app.demo.client import API, Client, DemoError, wait_until
+from app.demo.scenario import DECLARED
+
+STAGES = [
+    "intake",
+    "scrutiny",
+    "claimed",
+    "visit_booked",
+    "milestones",
+    "advanced",
+    "approved",
+    "public",
+]
+YEAR = "2027-28"  # a different year from the main story, so the public page shows a new approval
+INTAKE = 300  # the placeholder threshold in routing.yaml (ROUTE-EXT-002)
+
+
+def visit_report() -> bytes:
+    doc = pymupdf.open()
+    doc.new_page(width=595, height=842).insert_text(
+        (60, 90), "Demonstration visit report (synthetic). Not a real AICTE document.", fontsize=11
+    )
+    return doc.tobytes()
+
+
+@dataclass
+class CommitteeStory:
+    inst: Client = field(default_factory=lambda: Client("institution"))
+    reviewer: Client = field(default_factory=lambda: Client("reviewer"))
+    committee: Client = field(default_factory=lambda: Client("committee"))
+    admin: Client = field(default_factory=lambda: Client("admin"))
+    app_id: str = ""
+    reference: str = ""
+    timings: dict[str, float] = field(default_factory=dict)
+
+    # --- helpers -------------------------------------------------------------------------
+
+    def detail(self) -> dict:
+        return self.inst.get(f"/applications/{self.app_id}")
+
+    def wait_status(self, *statuses: str) -> dict:
+        return wait_until(
+            f"status in {statuses}",
+            lambda: (d := self.detail())["status"] in statuses and d or None,
+        )
+
+    def check(self, label: str, ok: bool, detail: str = "") -> None:
+        if not ok:
+            raise DemoError(f"{label} {detail}".strip())
+
+    def denied(self, client: Client, path: str, body: dict | None = None) -> int:
+        res = client.http.post(path, json=body)
+        return res.status_code
+
+    def stage_action(self, client: Client, action: str, reason: str) -> None:
+        client.post(f"/applications/{self.app_id}/stage", {"action": action, "reason": reason})
+
+    def milestone(self, client: Client, kind: str, body: dict) -> None:
+        client.post(f"/applications/{self.app_id}/milestones/{kind}", body, expect=201)
+
+    # --- stages --------------------------------------------------------------------------
+
+    def intake(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            synthetic.generate(folder, date.today())
+            manifest = json.loads((folder / "manifest.json").read_text())
+            files = [
+                (m["file"], m["doc_type"], (folder / m["file"]).read_bytes())
+                for m in manifest["documents"]
+                if not m.get("scanned")  # no OCR: this story is about the committee, not extraction
+            ]
+        # The applicant tries to pick the route. It is ignored: the route is derived.
+        app = self.inst.post(
+            "/applications",
+            {
+                "application_type": "extension_of_approval",
+                "academic_year": YEAR,
+                "declared": {**DECLARED, "sanctioned_intake": INTAKE},
+                "workflow_route": "scrutiny_only",
+            },
+        )
+        self.app_id = app["id"]
+        self.reference = ""
+        self.check("route is derived, not chosen", app["workflow_route"] == "scrutiny_evc")
+        self.check("routing rule recorded", app["routing"]["rule_code"] == "ROUTE-EXT-002")
+        self.check("routing is provisional", app["routing"]["provisional"] is True)
+        for name, doc_type, data in files:
+            self.inst.upload(self.app_id, name, data, doc_type)
+        wait_until(
+            "extraction",
+            lambda: all(d["processing_status"] == "done" for d in self.detail()["documents"]),
+        )
+        self.inst.post(f"/applications/{self.app_id}/submit")
+        self.wait_status("needs_review", "ready_for_decision")
+
+    def scrutiny(self) -> None:
+        for f in self.reviewer.get(f"/applications/{self.app_id}/findings"):
+            if f["status"] in ("fail", "needs_review", "unable_to_determine"):
+                self.reviewer.post(
+                    f"/findings/{f['id']}/review",
+                    {"outcome": "override", "comment": f"Verified offline ({f['rule']['code']})."},
+                )
+        self.stage_action(self.reviewer, "advance", "Scrutiny is done; the visit is needed.")
+        self.wait_status("evc_review")
+        queue = self.committee.get("/queues")
+        unassigned = next(g for g in queue["groups"] if g["key"] == "unassigned")
+        self.check(
+            "case is in the committee queue",
+            any(i["id"] == self.app_id for i in unassigned["items"]),
+        )
+
+    def claimed(self) -> None:
+        self.committee.post(f"/applications/{self.app_id}/claim")
+        owner = self.detail()
+        self.check("owner role is the committee", owner["owner"]["role"] == "committee_officer")
+        decision = {"decision": "approve", "reason": "Trying to approve from the committee."}
+        self.check(
+            "committee officer can't approve",
+            self.denied(self.committee, f"/applications/{self.app_id}/decision", decision) == 403,
+        )
+        self.check(
+            "reviewer can't decide at the committee stage",
+            self.denied(self.reviewer, f"/applications/{self.app_id}/decision", decision) == 409,
+        )
+
+    def visit_booked(self) -> None:
+        today = date.today().isoformat()
+        self.milestone(
+            self.committee,
+            "visit_scheduled",
+            {"visit_date": today, "panel": ["Dr. A. Rao", "Prof. B. Iyer"], "notes": "Demo visit."},
+        )
+        action = self.inst.get(f"/applications/{self.app_id}/next-action")
+        self.check("institution is told to get ready", "visit" in action["action"].lower())
+
+    def milestones(self) -> None:
+        today = date.today().isoformat()
+        self.milestone(self.committee, "visit_completed", {"visited_on": today})
+        res = self.committee.http.post(
+            f"/applications/{self.app_id}/milestones/report_uploaded",
+            files={"file": ("visit_report.pdf", visit_report(), "application/pdf")},
+        )
+        self.check("report uploaded", res.status_code == 201, res.text)
+        self.milestone(
+            self.committee,
+            "recommendation",
+            {
+                "value": "supports_with_conditions",
+                "rationale": "Facilities match the declaration; the library needs more titles.",
+            },
+        )
+        seen = self.inst.get(f"/applications/{self.app_id}/milestones")
+        shown = json.dumps(seen)
+        self.check("institution sees no recommendation", "library" not in shown)
+        self.check("institution sees no advice", "supports_with_conditions" not in shown)
+
+    def advanced(self) -> None:
+        self.stage_action(self.committee, "advance", "Every milestone is recorded.")
+        self.wait_status("ready_for_decision")
+        self.check(
+            "the reviewer holds the case again", self.detail()["owner"]["role"] == "reviewer"
+        )
+
+    def approved(self) -> None:
+        self.reviewer.post(
+            f"/applications/{self.app_id}/decision",
+            {"decision": "approve", "reason": "Committee supports with conditions; approved."},
+        )
+        self.wait_status("approved")
+        messages = wait_until(
+            "approval notification",
+            lambda: [
+                n for n in self.inst.get("/notifications") if "approved" in n["title"].lower()
+            ],
+        )
+        self.check("institution was told", bool(messages))
+
+        def outbox_clear() -> dict | None:
+            box = self.admin.get("/notifications/outbox")
+            return box if box["backlog"] == 0 else None
+
+        box = wait_until("notifications delivered", outbox_clear, timeout=60)
+        self.check("nothing gave up", box["counts"]["dead"] == 0)
+
+    def public(self) -> None:
+        with httpx.Client(base_url=API, timeout=30) as anon:  # no token: a member of the public
+            found = anon.get("/public/institutions", params={"q": "ABC Institute"}).json()
+            self.check("public lookup finds the institution", found["total"] == 1)
+            years = {a["academic_year"] for a in found["items"][0]["approvals"]}
+            self.check("the new approval is public", YEAR in years, str(years))
+            self.check("disclaimer is shown", "not an official" in found["disclaimer"])
+            text = json.dumps(found)
+            leaked = [w for w in ("finding", "document", "contact_email", "declared") if w in text]
+            self.check("nothing internal in the response", not leaked)
+            reference = _reference(self.detail())
+            tracked = anon.get(
+                "/public/track", params={"reference": reference, "aicte_id": "1-DEMO-0001"}
+            )
+            self.check("tracking works", tracked.status_code == 200, tracked.text)
+            self.check("tracking says decided", tracked.json()["stage"] == "Decided")
+            wrong = anon.get("/public/track", params={"reference": reference, "aicte_id": "X"})
+            self.check("a wrong AICTE ID looks like an unknown case", wrong.status_code == 404)
+
+
+def _reference(detail: dict) -> str:
+    codes = {
+        "extension_of_approval": "EoA",
+        "increase_in_intake": "IiI",
+        "new_programme": "NewProg",
+    }
+    code = codes.get(detail["application_type"], detail["application_type"])
+    return f"{code}/{detail['academic_year']}/{detail['id'][:6].upper()}"
+
+
+def run(until: str = STAGES[-1]) -> CommitteeStory:
+    if until not in STAGES:
+        raise ValueError(f"unknown stage {until!r}; choose from {STAGES}")
+    story = CommitteeStory()
+    for stage in STAGES[: STAGES.index(until) + 1]:
+        start = time.perf_counter()
+        getattr(story, stage)()
+        story.timings[stage] = time.perf_counter() - start
+    return story

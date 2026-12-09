@@ -15,6 +15,7 @@ from app.db import get_db
 from app.models import Alert, Application, Institution, User
 from app.models.enums import AlertStatus, Severity, UserRole
 from app.monitoring.scan import OPEN, scan_all
+from app.queues import committee_visibility
 
 router = APIRouter(tags=["alerts"])
 
@@ -53,11 +54,15 @@ class ScanIn(BaseModel):
 
 
 def visible(query: Select, user: User) -> Select:
-    """Institutions see their own institution-facing alerts; staff see everything."""
+    """Institutions see their own institution-facing alerts; reviewers and admins see
+    everything; committee officers see committee-facing alerts on cases they can see."""
     if user.role == UserRole.INSTITUTION:
         return query.where(
             Alert.institution_id == user.institution_id, Alert.audience == "institution"
         )
+    if user.role == UserRole.COMMITTEE_OFFICER:
+        seen = select(Application.id).where(committee_visibility(user)).correlate(None)
+        return query.where(Alert.audience == "committee", Alert.application_id.in_(seen))
     return query
 
 

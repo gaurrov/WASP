@@ -26,6 +26,16 @@ from app.models.enums import (
     WorkflowRoute,
 )
 from app.monitoring.scan import OPEN as OPEN_ALERTS
+from app.notifications import producers
+from app.queues import (
+    COMMITTEE_STAGES,
+    OwnerRole,
+    committee_can_see,
+    committee_visibility,
+    owner_of,
+)
+from app.regions import in_state
+from app.routing import derive_route
 from app.storage import get_s3
 from app.workflow.tasks import send_event
 
@@ -69,9 +79,10 @@ class DeclaredValues(BaseModel):
 
 
 class ApplicationCreate(BaseModel):
+    """The route is derived by app/routing.py; a `workflow_route` sent by the client is ignored."""
+
     application_type: str
     academic_year: str
-    workflow_route: WorkflowRoute = WorkflowRoute.SCRUTINY_ONLY
     declared: DeclaredValues
 
     @field_validator("application_type")
@@ -114,6 +125,38 @@ class ChecklistStatus(ChecklistItemOut):
     satisfied: bool
 
 
+class RoutingOut(BaseModel):
+    rule_code: str | None = None
+    version: int | None = None
+    reason: str
+    derived_at: datetime | None = None
+    # True once an administrator changed the route. Who and why are staff-only: institutions
+    # get the flag, never the name or the free-text reason.
+    overridden: bool = False
+    overridden_by: str | None = None
+    overridden_by_name: str | None = None
+    override_reason: str | None = None
+    provisional: bool = True
+    norm_note: str | None = None
+
+
+class OwnerOut(BaseModel):
+    """Whose turn it is. `user_id` and `name` are set only when a person holds the case, and are
+    never sent to institutions."""
+
+    role: OwnerRole
+    user_id: uuid.UUID | None = None
+    name: str | None = None
+
+
+class AssigneeOut(BaseModel):
+    """The person holding the case. Never sent to institutions."""
+
+    user_id: uuid.UUID
+    name: str
+    role: UserRole
+
+
 class ApplicationSummary(BaseModel):
     id: uuid.UUID
     institution_id: uuid.UUID
@@ -122,6 +165,10 @@ class ApplicationSummary(BaseModel):
     application_type_label: str
     academic_year: str
     workflow_route: WorkflowRoute
+    routing: RoutingOut | None
+    owner: OwnerOut
+    # Set only when a person holds the case; null for the role pool (and always for institutions).
+    assigned_to: AssigneeOut | None = None
     status: ApplicationStatus
     submitted_at: datetime | None
     created_at: datetime
@@ -147,7 +194,26 @@ def load_application(db: Session, application_id: uuid.UUID, user: User) -> Appl
         raise HTTPException(status_code=404, detail="Application not found")
     if user.role == UserRole.REVIEWER and application.status == ApplicationStatus.DRAFT:
         raise HTTPException(status_code=404, detail="Application not found")
+    if user.role == UserRole.COMMITTEE_OFFICER and not committee_can_see(db, application, user):
+        raise HTTPException(status_code=404, detail="Application not found")
     return application
+
+
+def require_case_actor(application: Application, user: User) -> None:
+    """Assignment is ownership: while a person holds the case, only they (or an administrator)
+    may act on it as the stage owner. Anyone else is told who holds it and what to do instead.
+    An unassigned case can be acted on by any user the endpoint already allows.
+    """
+    holder = owner_of(application)
+    if holder.user_id is None or holder.user_id == user.id or user.role == UserRole.ADMIN:
+        return
+    raise HTTPException(
+        status_code=status.HTTP_409_CONFLICT,
+        detail=(
+            f"{holder.name} holds this case, so only they or an administrator can act on it. "
+            "A reviewer can reassign it first."
+        ),
+    )
 
 
 def is_compliance_update(
@@ -178,18 +244,46 @@ def require_editable(application: Application) -> None:
         )
 
 
-def current_documents(db: Session, application_id: uuid.UUID) -> list[Document]:
-    return list(
-        db.scalars(
-            select(Document)
-            .where(Document.application_id == application_id, Document.is_current)
-            .order_by(Document.created_at)
-        )
+def current_documents(
+    db: Session, application_id: uuid.UUID, viewer: User | None = None
+) -> list[Document]:
+    """Current files on the case. The committee's own report is never the institution's to see."""
+    query = select(Document).where(Document.application_id == application_id, Document.is_current)
+    if viewer is not None and viewer.role == UserRole.INSTITUTION:
+        query = query.where(Document.doc_type != DocumentType.EVC_REPORT)
+    return list(db.scalars(query.order_by(Document.created_at)))
+
+
+def routing_for(application: Application, viewer: User) -> dict | None:
+    """The stored routing record, as the viewer may see it."""
+    routing = application.routing
+    if routing is None:
+        return None
+    routing = {**routing, "overridden": bool(routing.get("overridden_by"))}
+    if viewer.role == UserRole.INSTITUTION:
+        routing.update(overridden_by=None, overridden_by_name=None, override_reason=None)
+    return routing
+
+
+def to_summary(
+    application: Application, institution_name: str, doc_count: int, viewer: User
+) -> dict:
+    held = owner_of(application)
+    # The owner's role is public; the person holding the case is not shown to institutions.
+    staff_view = viewer.role != UserRole.INSTITUTION
+    owner = (
+        OwnerOut(role=held.role, user_id=held.user_id, name=held.name)
+        if staff_view
+        else OwnerOut(role=held.role)
     )
-
-
-def to_summary(application: Application, institution_name: str, doc_count: int) -> dict:
+    assignee = (
+        AssigneeOut(user_id=held.user_id, name=held.name or "", role=application.assigned_to.role)
+        if staff_view and held.user_id is not None and application.assigned_to is not None
+        else None
+    )
     return {
+        "owner": owner,
+        "assigned_to": assignee,
         "id": application.id,
         "institution_id": application.institution_id,
         "institution_name": institution_name,
@@ -197,6 +291,7 @@ def to_summary(application: Application, institution_name: str, doc_count: int) 
         "application_type_label": APPLICATION_TYPES[application.application_type].label,
         "academic_year": application.academic_year,
         "workflow_route": application.workflow_route,
+        "routing": routing_for(application, viewer),
         "status": application.status,
         "submitted_at": application.submitted_at,
         "created_at": application.created_at,
@@ -204,8 +299,8 @@ def to_summary(application: Application, institution_name: str, doc_count: int) 
     }
 
 
-def build_detail(db: Session, application: Application) -> ApplicationDetail:
-    docs = current_documents(db, application.id)
+def build_detail(db: Session, application: Application, viewer: User) -> ApplicationDetail:
+    docs = current_documents(db, application.id, viewer)
     counts: dict[DocumentType, int] = {}
     for d in docs:
         counts[d.doc_type] = counts.get(d.doc_type, 0) + 1
@@ -242,7 +337,12 @@ def build_detail(db: Session, application: Application) -> ApplicationDetail:
 
     institution = db.get(Institution, application.institution_id)
     return ApplicationDetail(
-        **to_summary(application, institution.name, len(docs)),
+        **to_summary(
+            application,
+            institution.name,
+            sum(d.doc_type != DocumentType.EVC_REPORT for d in docs),
+            viewer,
+        ),
         declared=DeclaredValues(**application.declared),
         documents=documents,
         checklist=checklist,
@@ -287,12 +387,16 @@ def list_application_types(_: CurrentUser) -> list[ApplicationTypeOut]:
 
 @router.post("/applications", response_model=ApplicationDetail, status_code=201)
 def create_application(body: ApplicationCreate, user: InstitutionUser, db: DB) -> ApplicationDetail:
+    institution = db.get(Institution, user.institution_id)
+    declared = body.declared.model_dump()
+    decision = derive_route(body.application_type, declared, institution.state)
     application = Application(
         institution_id=user.institution_id,
         application_type=body.application_type,
         academic_year=body.academic_year,
-        workflow_route=body.workflow_route,
-        declared=body.declared.model_dump(),
+        workflow_route=decision.route,
+        routing=decision.as_record(),
+        declared=declared,
         status=ApplicationStatus.DRAFT,
     )
     db.add(application)
@@ -304,15 +408,30 @@ def create_application(body: ApplicationCreate, user: InstitutionUser, db: DB) -
         actor_id=user.id,
         to_status=ApplicationStatus.DRAFT,
     )
+    record_event(
+        db,
+        "route_assigned",
+        application_id=application.id,
+        actor_id=user.id,
+        route=decision.route.value,
+        rule_code=decision.rule_code,
+        version=decision.version,
+        reason=decision.reason,
+        provisional=decision.provisional,
+    )
     db.commit()
-    return build_detail(db, application)
+    return build_detail(db, application, user)
 
 
 @router.get("/applications", response_model=list[ApplicationSummary])
-def list_applications(user: CurrentUser, db: DB) -> list[dict]:
+def list_applications(user: CurrentUser, db: DB, state: str | None = None) -> list[dict]:
     doc_count = (
         select(func.count(Document.id))
-        .where(Document.application_id == Application.id, Document.is_current)
+        .where(
+            Document.application_id == Application.id,
+            Document.is_current,
+            Document.doc_type != DocumentType.EVC_REPORT,
+        )
         .scalar_subquery()
     )
     query = (
@@ -324,7 +443,11 @@ def list_applications(user: CurrentUser, db: DB) -> list[dict]:
         query = query.where(Application.institution_id == user.institution_id)
     elif user.role == UserRole.REVIEWER:
         query = query.where(Application.status != ApplicationStatus.DRAFT)
-    return [to_summary(a, name, n) for a, name, n in db.execute(query)]
+    elif user.role == UserRole.COMMITTEE_OFFICER:
+        query = query.where(committee_visibility(user))
+    if state and user.role != UserRole.INSTITUTION:
+        query = query.where(in_state(state))
+    return [to_summary(a, name, n, user) for a, name, n in db.execute(query)]
 
 
 class AgeingBucketOut(BaseModel):
@@ -351,17 +474,25 @@ class AnalyticsOut(BaseModel):
 
 @router.get("/applications/analytics", response_model=AnalyticsOut)
 def get_applications_analytics(
-    _: Annotated[User, Depends(require_roles(UserRole.REVIEWER, UserRole.ADMIN))],
+    user: Annotated[
+        User,
+        Depends(require_roles(UserRole.REVIEWER, UserRole.COMMITTEE_OFFICER, UserRole.ADMIN)),
+    ],
     db: DB,
+    state: str | None = None,
 ) -> AnalyticsOut:
     """Submitted applications by stage and route, pending ones by age, and counts by state."""
-    rows = list(
-        db.execute(
-            select(Application, Institution.state)
-            .join(Institution, Institution.id == Application.institution_id)
-            .where(Application.status != ApplicationStatus.DRAFT)
-        )
+    query = (
+        select(Application, Institution.state)
+        .join(Institution, Institution.id == Application.institution_id)
+        .where(Application.status != ApplicationStatus.DRAFT)
     )
+    if user.role == UserRole.COMMITTEE_OFFICER:
+        # Their numbers describe their own queue, not cases they handled earlier.
+        query = query.where(committee_visibility(user), Application.status.in_(COMMITTEE_STAGES))
+    if state:
+        query = query.where(in_state(state))
+    rows = list(db.execute(query))
     now = datetime.now(UTC)
     by_stage: dict[str, int] = {}
     by_route: dict[str, int] = {}
@@ -417,7 +548,7 @@ def get_applications_analytics(
 
 @router.get("/applications/{application_id}", response_model=ApplicationDetail)
 def get_application(application_id: uuid.UUID, user: CurrentUser, db: DB) -> ApplicationDetail:
-    return build_detail(db, load_application(db, application_id, user))
+    return build_detail(db, load_application(db, application_id, user), user)
 
 
 @router.post(
@@ -550,10 +681,12 @@ def submit_application(
     previous = application.status
     resubmission = previous == ApplicationStatus.CLARIFICATION_REQUESTED
     application.status = ApplicationStatus.SUBMITTED
+    now = datetime.now(UTC)
     if resubmission:
+        asked_by = (application.clarification or {}).get("requested_by")
         application.clarification = None
     else:
-        application.submitted_at = datetime.now(UTC)
+        application.submitted_at = now
     record_event(
         db,
         "application_resubmitted" if resubmission else "application_submitted",
@@ -562,8 +695,12 @@ def submit_application(
         from_status=previous,
         to_status=ApplicationStatus.SUBMITTED,
     )
+    if resubmission:
+        producers.resubmitted(db, application, asked_by, now)
+    else:
+        producers.submitted(db, application, now)
     db.commit()
     # Starts the case workflow, or resumes it where it waits for the institution.
     send_event(application.id, {"type": "resubmitted"} if resubmission else None)
     db.refresh(application)  # the workflow may already have run (eager mode in tests)
-    return build_detail(db, application)
+    return build_detail(db, application, user)

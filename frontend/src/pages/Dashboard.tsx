@@ -11,8 +11,10 @@ import {
   type ApplicationSummary,
   type WorkflowRoute,
 } from "../applications";
+import { canReview } from "../api";
 import { useAuth } from "../auth";
 import AlertCard from "../components/AlertCard";
+import TaskList from "../components/TaskList";
 import Layout from "../components/Layout";
 import {
   EmptyState,
@@ -20,8 +22,13 @@ import {
   Panel,
   StatusPill,
   buttonClass,
-  formatDate,
 } from "../components/ui";
+
+// A committee officer's numbers describe their own queue, not cases they handled earlier.
+const COMMITTEE_STAGES_TILES: { label: string; statuses: ApplicationStatus[] }[] = [
+  { label: "At the expert visit stage", statuses: ["evc_review"] },
+  { label: "At the hearing stage", statuses: ["sac_shc_review"] },
+];
 
 const STAGES: { label: string; statuses: ApplicationStatus[] }[] = [
   { label: "Scrutiny review", statuses: ["needs_review", "submitted", "processing"] },
@@ -31,14 +38,14 @@ const STAGES: { label: string; statuses: ApplicationStatus[] }[] = [
   { label: "Decided", statuses: ["approved", "rejected"] },
 ];
 
-/** What the institution should do next, in plain words. */
+/** A short status hint for list rows. The case file's next-action card says what to do and by when. */
 export const NEXT_STEP: Record<ApplicationStatus, string> = {
   draft: "Upload documents and submit",
   submitted: "Being checked",
   processing: "Being checked",
-  needs_review: "Under Scrutiny review",
-  evc_review: "With Expert Visit Committee (EVC)",
-  sac_shc_review: "With Standing Appellate / Hearing Committee (SAC/SHC)",
+  needs_review: "Under scrutiny review",
+  evc_review: "With the expert visit committee",
+  sac_shc_review: "With the hearing committee",
   ready_for_decision: "Awaiting final decision",
   clarification_requested: "Respond to the clarification request",
   approved: "Approved; keep certificates current",
@@ -47,25 +54,19 @@ export const NEXT_STEP: Record<ApplicationStatus, string> = {
 
 export default function Dashboard() {
   const { user } = useAuth();
-  const isStaff = user?.role === "reviewer" || user?.role === "admin";
+  const isStaff = !!user && user.role !== "institution";
+  const rulesVisible = canReview(user?.role);
   const { data: apps = [] } = useQuery({ queryKey: ["applications"], queryFn: fetchApplications });
   const { data: alerts = [] } = useQuery({
     queryKey: ["alerts", "open"],
     queryFn: () => fetchAlerts({ status: "open" }),
   });
-  const { data: rules = [] } = useQuery({ queryKey: ["rules"], queryFn: fetchRules, enabled: isStaff });
+  const { data: rules = [] } = useQuery({ queryKey: ["rules"], queryFn: fetchRules, enabled: rulesVisible });
   const { data: analytics } = useQuery({ queryKey: ["analytics"], queryFn: fetchAnalytics, enabled: isStaff });
   if (!user) return null;
 
+  const tiles = user.role === "committee_officer" ? COMMITTEE_STAGES_TILES : STAGES;
   const draftRules = rules.filter((r) => !r.internal && r.status !== "approved").length;
-  const actionable = isStaff
-    ? apps
-        .filter((a) =>
-          ["needs_review", "evc_review", "sac_shc_review", "ready_for_decision"].includes(a.status),
-        )
-        .sort((a, b) => (a.submitted_at ?? "").localeCompare(b.submitted_at ?? ""))
-    : apps;
-
   return (
     <Layout>
       <PageHeader
@@ -85,8 +86,12 @@ export default function Dashboard() {
       />
 
       {isStaff && (
-        <dl className="mb-8 grid grid-cols-2 overflow-hidden rounded-[var(--radius-panel)] border bg-sheet sm:grid-cols-5">
-          {STAGES.map((s, i) => (
+        <dl
+          className={`mb-8 grid grid-cols-2 overflow-hidden rounded-[var(--radius-panel)] border bg-sheet ${
+            tiles.length === 2 ? "sm:grid-cols-2" : "sm:grid-cols-5"
+          }`}
+        >
+          {tiles.map((s, i) => (
             <div
               key={s.label}
               className={`px-5 py-4 ${i > 0 ? "border-t sm:border-t-0 sm:border-l" : ""}`}
@@ -101,10 +106,14 @@ export default function Dashboard() {
       )}
 
       {isStaff && analytics && (
-        <div className="mb-8 grid gap-8 lg:grid-cols-2">
+        <div className="mb-8 grid grid-cols-1 gap-8 lg:grid-cols-2">
           <Panel
             title="Pending applications by age"
-            actions={<span className="text-xs text-muted">{analytics.pending_count} pending total</span>}
+            actions={
+              <span className="text-xs text-muted">
+                {analytics.pending_count} pending{user.role === "committee_officer" ? " in your queue" : " total"}
+              </span>
+            }
           >
             <div className="space-y-3 px-5 py-4">
               {analytics.ageing_buckets.map((b) => {
@@ -168,21 +177,22 @@ export default function Dashboard() {
         </div>
       )}
 
-      <div className="grid items-start gap-8 lg:grid-cols-[1.45fr_1fr]">
-        <Panel
-          title={isStaff ? "Needs your action" : "Your applications"}
-          actions={
-            <Link to="/applications" className="text-sm text-muted hover:text-ink">
-              View all
-            </Link>
-          }
-        >
-          <CaseList
-            apps={actionable}
-            showNextStep={!isStaff}
-            empty={isStaff ? "Nothing is waiting for review." : "You haven't started an application yet."}
-          />
-        </Panel>
+      <div className="grid grid-cols-1 items-start gap-8 lg:grid-cols-[1.45fr_1fr]">
+        <div className="space-y-8">
+          <TaskList />
+          {!isStaff && (
+            <Panel
+              title="Your applications"
+              actions={
+                <Link to="/applications" className="text-sm text-muted hover:text-ink">
+                  View all
+                </Link>
+              }
+            >
+              <CaseList apps={apps} empty="You haven't started an application yet." />
+            </Panel>
+          )}
+        </div>
 
         <div className="space-y-8">
           <Panel
@@ -206,7 +216,7 @@ export default function Dashboard() {
             )}
           </Panel>
 
-          {isStaff && draftRules > 0 && (
+          {rulesVisible && draftRules > 0 && (
             <Panel title="Rules awaiting verification">
               <div className="px-5 py-4 text-sm">
                 <p>
@@ -226,15 +236,7 @@ export default function Dashboard() {
   );
 }
 
-function CaseList({
-  apps,
-  showNextStep,
-  empty,
-}: {
-  apps: ApplicationSummary[];
-  showNextStep: boolean;
-  empty: string;
-}) {
+function CaseList({ apps, empty }: { apps: ApplicationSummary[]; empty: string }) {
   if (apps.length === 0) {
     return (
       <div className="p-5">
@@ -257,7 +259,7 @@ function CaseList({
                 <span className="mx-2 text-rule-strong" aria-hidden>
                   |
                 </span>
-                {showNextStep ? NEXT_STEP[a.status] : `Submitted ${formatDate(a.submitted_at)}`}
+                {NEXT_STEP[a.status]}
               </p>
             </div>
             <StatusPill status={a.status} />

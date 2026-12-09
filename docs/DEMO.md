@@ -46,7 +46,9 @@ Open three browser windows (each origin keeps its own login):
 | Reviewer | http://127.0.0.1:5173 | reviewer@wasp.dev |
 | Admin | private/incognito window, http://localhost:5173 | admin@wasp.dev |
 
-Password for all: `wasp1234`. Have `data/synthetic/abc_institute/` open in the file picker.
+Password for all: `wasp1234`. Two more accounts exist for the queue demo below:
+`reviewer2@wasp.dev` (a second reviewer to assign cases to) and `committee@wasp.dev` (a committee
+officer, who only ever sees cases at an EVC or SAC/SHC stage). Have `data/synthetic/abc_institute/` open in the file picker.
 
 ## 3. Run sheet (~7 min)
 
@@ -55,7 +57,7 @@ Password for all: `wasp1234`. Have `data/synthetic/abc_institute/` open in the f
 | 1 | 0:00 | Institution | Open the application. Point at the checklist, field counts, "3 to verify" on `certificate_09.pdf`. | "An institution has uploaded 41 documents. WASP has already read every one: native text, and OCR for scans." |
 | 2 | 0:40 | Institution | Click `certificate_09.pdf`. Click the amber *Holder name*. | "This is a bad photocopy. Every value is linked to where it was read on the page, with a confidence. Below 80% it's never trusted: it goes to a human." |
 | 3 | 1:20 | Institution | Back → **Submit for review** (side panel) → accept the missing-document warning. | "They submit with a document missing. We don't block; we record it." |
-| 4 | 1:40 | Reviewer | Review queue → the application. Walk the findings top-down. Click one evidence chip. | "Seven rules ran in under a second. Missing building certificate. 3 of 20 faculty have no certificate. 'S. Priya' versus 'S. Priyaa'. 20 faculty for 480 students against 1:20. Fire NOC expiring in 30 days. Each finding shows its evidence, and the clause it enforces." |
+| 4 | 1:40 | Reviewer | Work queue → *Unassigned* → **Claim** the application, then open it. Walk the findings top-down. Click one evidence chip. | "Seven rules ran in under a second. Missing building certificate. 3 of 20 faculty have no certificate. 'S. Priya' versus 'S. Priyaa'. 20 faculty for 480 students against 1:20. Fire NOC expiring in 30 days. Each finding shows its evidence, and the clause it enforces." |
 | 5 | 2:50 | Reviewer | Point at a **provisional** badge and its *where this norm comes from*. | "Rules encoding AICTE norms stay provisional until an officer verifies them against the handbook clause. The system never pretends a number is official." |
 | 6 | 3:10 | Reviewer | **Request clarification…** → type a short message → send. | "The case is now paused, waiting for the institution, and the clock starts on their response." |
 | 7 | 3:30 | Institution | Refresh. Banner + alert badge. **Replace** `certificate_02.pdf` with `certificate_02_corrected.pdf`; **Upload** `building_certificate.pdf` → **Resubmit**. | "They fix exactly what was asked." |
@@ -66,11 +68,75 @@ Password for all: `wasp1234`. Have `data/synthetic/abc_institute/` open in the f
 | 12 | 6:10 | Institution | Alert → **Upload renewal** → `fire_noc_renewed.pdf`. Show it moved to *Resolved*. | "A renewed certificate closes the alert by itself. Nobody ticks a box; the data proves it." |
 | 13 | 6:35 | Reviewer | Scroll to the **Audit trail**. | "Every upload, extraction, rule run, review, decision and alert, with who and when." |
 
+### Optional: routing and queues (~2 min, after step 3)
+
+| Window | Do | Say |
+|---|---|---|
+| Institution | **New application**. Switch the type between *Extension of approval*, *Increase in intake* and *New programme* and watch **Where this will go**. | "The applicant doesn't choose the route. Rules decide it from the type and the intake, and the panel says which rule and why. It's marked provisional: nobody has checked that mapping against the handbook yet." |
+| Admin | Open a case in scrutiny → **Approval route** → **Change route** with a reason. | "An administrator can override it, with a reason, until the case leaves scrutiny. It's in the audit trail." |
+| Reviewer | **Work queue**: Unassigned, then **Assign** a case to *AICTE reviewer, second*. | "Each stage belongs to a role. Scrutiny is the reviewer's, EVC is the committee's. A case is claimed or assigned, and the assignment clears itself when the case moves to a stage someone else owns." |
+| Committee officer | Sign in as `committee@wasp.dev` (use a case on the *Scrutiny and EVC* route, advanced to EVC). | "Same data, different queue. The committee officer sees only committee stages, can read the findings but can't review, clarify or decide." |
+
+Only an administrator changes a route, and the institution never sees who holds its case, only
+the role.
+
+### Optional: the committee story (~3 min)
+
+Seed a case at the EVC stage: create an *Increase in intake* application (it routes to EVC by rule), submit, review every finding, advance.
+
+| Window | Do | Say |
+|---|---|---|
+| Committee officer | Open the case, **Claim**. Try **Advance** (disabled, with the reason). Record **Visit scheduled**, **Visit completed**, upload a PDF report, then the **Recommendation**. | "The stage can't be passed with nothing recorded. Milestones go in order, and each one is in the audit trail with who recorded it." |
+| Institution | Open the case. | "The institution sees the visit date and the size of the panel. Not the report, not the recommendation." |
+| Reviewer | Open the case: **EVC recommendation (advisory)**. Advance, then decide. | "The recommendation is advice. Even 'does not support' decides nothing; a reviewer still approves or rejects." |
+| Admin | **Alerts**, run a scan with a date a fortnight ahead. | "A missed milestone raises an alert for the committee, which escalates if nothing happens." |
+
+If a case is held by someone, only they or an administrator can act on it; anyone else is told who holds it.
+
+### Optional: the public portal and reports (~3 min)
+
+| Window | Do | Say |
+|---|---|---|
+| Logged out (a private window) | Open `/verify` (the login page links to it). Search *ABC*, open the institution. | "A student or parent can check an approval without an account. They see the name, AICTE ID, place, programme, year and the date. Nothing else: no findings, no documents, no names of reviewers. Only institutions with an approved application appear." |
+| Logged out | **Track an application**: the reference from the case file (for example `EoA/2026-27/2944A6`) and `1-DEMO-0001`. Then try a wrong ID. | "An applicant sees only the step reached. A wrong pair gets the same answer as an unknown case, so references can't be guessed. The page says it is demonstration data." |
+| Admin | **Reports**: filter by state, download **Applications (CSV)**, open it. Scroll to the **Audit log** and find the `report exported` event. | "Exports are spreadsheets that can't run formulas, and every export is itself in the audit trail with who took it and how many rows. The state filter is how another regional office would start." |
+
+### Optional: notifications, the journey and the next action (~3 min)
+
+Use the committee case above, with the visit scheduled for a few days ahead.
+
+| Window | Do | Say |
+|---|---|---|
+| Institution | Open the case: **Where this case is** (the journey), **What happens next** ("Get ready for the visit on ..."), **Document validity**. The bell shows unread messages; open **Notifications**. | "Where is it, who holds it, what must happen next and by when, in one glance. The institution is told the date, never the panel's names or the recommendation." |
+| Reviewer or committee officer | **Overview**: **Pending tasks** by urgency, with what you are waiting on others for. | "Fewer manual follow-ups: the system says what is overdue and who has it." |
+| Admin | **Notifications > Delivery**: sent count and the dev mailbox preview. Press **Simulate a mailbox outage**, then assign or claim a case, and on the failed row press **Try now (dev)** until it reads *Gave up* (five attempts; the button exists only in dev). **Restore the mailbox**, press **Retry now**. | "A message is never lost: it retries with growing waits, gives up visibly, and an administrator can send it again. The same alert never notifies someone twice." |
+| Admin | **Alerts**, scan with a date a fortnight ahead. | "The overdue milestone alert reaches the committee officer, and the escalation reaches the administrator as a notification." |
+
+`python -m app.demo preflight` reports the outbox backlog and any dead deliveries.
+
+### Second run sheet: the expert-visit story (~4 min)
+
+`python -m app.demo load --story committee --stage visit_booked` sets this up: a 300-seat
+extension, routed to the expert visit by rule, claimed by the committee officer, with the visit
+**booked for today** so it can truthfully be recorded as done today. (A visit can't be recorded
+as done before the day it was booked for; if you book a later day, use **Reschedule** first.)
+
+| Window | Do | Say |
+|---|---|---|
+| Institution | Open the case. | "Nobody chose the route: the intake of 300 triggered the expert visit rule, marked provisional. The institution is told the date." |
+| Committee officer | **Visit completed**, upload a PDF report, **Recommendation**, then **Advance**. | "Four milestones, each in the audit trail. The recommendation is advice only." |
+| Reviewer | Open the case, **EVC recommendation (advisory)**, approve. | "The decision is still a reviewer's." |
+| Institution | **Notifications**: "Your application was approved". | "Told, and the email is in the dev mailbox." |
+| Logged out | `/verify`, search *ABC*. | "And the public can see the approval." |
+
+`python -m app.demo rehearse --times 3` runs both stories, asserting each step (the second adds
+about 8 seconds).
+
 ## 4. If something goes wrong
 
 | Problem | Recovery (in the backend container) |
 |---|---|
-| A step misbehaves | `python -m app.demo load --stage <next stage>` and continue from there. Stages: `draft`, `submitted`, `clarification`, `resubmitted`, `approved`, `renewed`. |
+| A step misbehaves | `python -m app.demo load --stage <next stage>` and continue from there. Stages: `draft`, `submitted`, `clarification`, `resubmitted`, `approved`, `renewed`. For the committee story: `load --story committee --stage <intake, scrutiny, claimed, visit_booked, milestones, advanced, approved, public>`. |
 | Not sure what's down | `python -m app.demo preflight` |
 | Documents stuck "extracting…" | `docker compose restart worker` (tasks are redelivered safely) |
 | Browser shows stale state | Refresh; the API is the source of truth |

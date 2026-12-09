@@ -31,5 +31,8 @@ class User(IdMixin, TimestampMixin, Base):
     # Set only for institution users; reviewers and admins are AICTE-side.
     institution_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("institutions.id"))
     is_active: Mapped[bool] = mapped_column(default=True)
+    # An AICTE regional office, as a state name. A default filter for queues and reports, never a
+    # visibility restriction: staff can always widen the filter to every state.
+    region: Mapped[str | None] = mapped_column(String(64))
 
     institution: Mapped[Institution | None] = relationship(back_populates="users")

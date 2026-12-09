@@ -13,3 +13,7 @@ data/
 .DS_Store
 .idea/
 .vscode/
+
+# GAN harness scratch output
+gan-harness/screenshots/
+gan-harness/tmp/

@@ -1,0 +1,71 @@
+# Committee stage templates: the milestones a case must complete before it can leave a stage.
+# Read by app/milestones.py. Adding a stage here needs no change to the API.
+#
+# ILLUSTRATIVE ONLY. The steps an expert visit or hearing really involves are not taken from the
+# APH 2024-27 (it is not loaded), so every template carries a norm_note and is provisional.
+#
+# Template fields
+#   stage       an application status that has a human committee stage (evc_review, sac_shc_review)
+#   version     identity. Published versions are immutable: to change the steps add `version: 2`
+#               and leave version 1 in place. The latest active version of a stage is used.
+#   status      active | draft (draft templates are never used)
+#   milestones  ordered list. A milestone can only be recorded once every earlier one is done.
+#
+# Milestone fields
+#   kind        stable key, used in URLs and alerts
+#   label       plain-language name shown in the UI
+#   input       what is recorded:
+#                 schedule        a date and a panel of names (can be rescheduled until the next
+#                                 milestone is done)
+#                 occurred        a date that is not in the future
+#                 report          a PDF, stored as an internal document the institution can't read
+#                 recommendation  supports | supports_with_conditions | does_not_support, with a
+#                                 rationale. Advisory: it never changes the application's status.
+#   date_field  name of the date in the request body (schedule and occurred)
+#   due         optional deadline, in days from a setting:
+#                 {days_setting: <setting>, from: stage_entered | <earlier milestone kind>}
+#                 {on_date_of: <schedule milestone kind>}  due on the day that date falls
+
+- stage: evc_review
+  version: 1
+  status: active
+  norm_note: >
+    Illustrative sequence for an expert visit. Not verified against the APH 2024-27.
+  milestones:
+    - kind: visit_scheduled
+      label: Visit scheduled
+      input: schedule
+      date_field: visit_date
+      due: {days_setting: evc_schedule_days, from: stage_entered}
+    - kind: visit_completed
+      label: Visit completed
+      input: occurred
+      date_field: visited_on
+      due: {on_date_of: visit_scheduled}
+    - kind: report_uploaded
+      label: Visit report uploaded
+      input: report
+      due: {days_setting: evc_report_days, from: visit_completed}
+    - kind: recommendation
+      label: Recommendation
+      input: recommendation
+
+- stage: sac_shc_review
+  version: 1
+  status: active
+  norm_note: >
+    Illustrative sequence for a committee hearing. Not verified against the APH 2024-27.
+  milestones:
+    - kind: hearing_scheduled
+      label: Hearing scheduled
+      input: schedule
+      date_field: hearing_date
+      due: {days_setting: evc_schedule_days, from: stage_entered}
+    - kind: hearing_held
+      label: Hearing held
+      input: occurred
+      date_field: held_on
+      due: {on_date_of: hearing_scheduled}
+    - kind: recommendation
+      label: Recommendation
+      input: recommendation

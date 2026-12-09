@@ -26,6 +26,7 @@ class UserOut(BaseModel):
     full_name: str
     role: UserRole
     institution_id: uuid.UUID | None
+    region: str | None = None
 
 
 @router.post("/login", response_model=Token)

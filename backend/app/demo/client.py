@@ -14,6 +14,8 @@ API = os.environ.get("WASP_DEMO_API", "http://localhost:8000/api")
 ACCOUNTS = {
     "institution": "institution@wasp.dev",
     "reviewer": "reviewer@wasp.dev",
+    "reviewer2": "reviewer2@wasp.dev",
+    "committee": "committee@wasp.dev",
     "admin": "admin@wasp.dev",
 }
 

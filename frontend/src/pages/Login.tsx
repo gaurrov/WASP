@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from "react";
-import { Navigate } from "react-router";
+import { Link, Navigate } from "react-router";
 import { useAuth } from "../auth";
 import { Mark } from "../components/Layout";
 import { Button, ErrorText, Field, Pill, inputClass } from "../components/ui";
@@ -7,6 +7,8 @@ import { Button, ErrorText, Field, Pill, inputClass } from "../components/ui";
 const DEMO_ACCOUNTS = [
   { label: "Institution", email: "institution@wasp.dev" },
   { label: "Reviewer", email: "reviewer@wasp.dev" },
+  { label: "Reviewer 2", email: "reviewer2@wasp.dev" },
+  { label: "Committee officer", email: "committee@wasp.dev" },
   { label: "Admin", email: "admin@wasp.dev" },
 ];
 
@@ -107,6 +109,13 @@ export default function Login() {
               {submitting ? "Signing in…" : "Sign in"}
             </Button>
           </form>
+
+          <p className="mt-8 text-sm">
+            <Link to="/verify" className="font-medium text-link underline underline-offset-2 hover:text-ink-hover">
+              Check an institution's approval status
+            </Link>
+            <span className="text-muted"> (no sign-in needed)</span>
+          </p>
 
           {import.meta.env.DEV && (
             <div className="mt-10 border-t pt-5">

@@ -121,13 +121,15 @@ If a container fails with *port is already allocated* or *ports are not availabl
 on your machine holds that port: stop it, or for Postgres pick a free port with `WASP_DB_PORT`.
 
 On first start the backend runs migrations, creates the storage bucket, syncs the rules and seeds
-three demo accounts. The password for all of them is `wasp1234`.
+the demo accounts. The password for all of them is `wasp1234`.
 
 | Role | Email | Can |
 |---|---|---|
 | Institution | institution@wasp.dev | Create applications, upload documents, submit, respond to clarifications |
-| Reviewer | reviewer@wasp.dev | Review queue, findings, clarifications, decisions, handbook search |
-| Administrator | admin@wasp.dev | Everything a reviewer can, plus load handbooks and verify rules |
+| Reviewer | reviewer@wasp.dev | Work queue, claim and assign cases, findings, clarifications, decisions, handbook search |
+| Reviewer (second) | reviewer2@wasp.dev | The same, so cases have someone else to be assigned to |
+| Committee officer | committee@wasp.dev | The queue of cases at an EVC or SAC/SHC stage; read-only findings; advance their own stage. Never reviews findings, clarifies, approves or rejects |
+| Administrator | admin@wasp.dev | Everything a reviewer can, plus change a case's route, load handbooks and verify rules |
 
 To try the full story with prepared documents:
 
@@ -181,16 +183,38 @@ WASP/
 | `storage.py` | S3 client and bucket bootstrap | `get_s3()`, `ensure_bucket()` |
 | `worker.py` | Celery app, queue routing, eager mode for tests | `celery -A app.worker worker` |
 | `audit.py` | Append-only event log written in the caller's transaction | `record_event(...)` |
-| `checklists.py` | Required documents per application type (**placeholder**, see limitations) | `APPLICATION_TYPES` |
+| `checklists.py` | Required documents per application type (**placeholder**, see limitations): extension of approval, increase in intake, new programme | `APPLICATION_TYPES` |
+| `routing.py` + `routing.yaml` | Derives the approval route from the application type, declared values and the institution's state. Versioned, provisional entries; no match falls back to `scrutiny_only`. Also owns the stage ladder of each route | `derive_route()`, `ROUTE_STAGES` |
+| `queues.py` | Who holds a case: the stage-to-owner map, `owner_of()`, assignment clearing, committee-officer visibility, queue timing | `owner_of()`, `committee_visibility()` |
+| `milestones.py` + `stages.yaml` | Committee stage templates (EVC: visit scheduled, visit completed, report uploaded, recommendation; SAC/SHC: hearing scheduled, hearing held, recommendation) and the one place milestones are opened or voided (`ensure_stage_milestones`). Entering a stage opens a new round; leaving early voids what was open. Templates are versioned and provisional, and a new stage needs no API change | `ensure_stage_milestones()`, `missing_milestones()` |
+| `journey.py` | Where a case is, who holds it, what happens next and by when, all computed from status, audit events, milestones, findings and documents (nothing stored twice): `next_action()` (phrased for the viewer; an institution never hears about staffing), `build_journey()`, `pending_tasks()` (overdue, due this week, later, waiting on others). Admins act only on cases they hold themselves | `next_action()`, `build_journey()`, `pending_tasks()` |
+| `validity.py` | Certificate validity per current document. A missing, unparseable or low-confidence date is `unreadable`, never `valid` | `document_validity()` |
+| `public.py` + `ratelimit.py` | What the public may learn (allow-listed fields only, approved institutions only, coarse tracking stage) and the per-IP fixed-window rate limit (Redis, injectable store, fails open) | `search_institutions()`, `track()`, `public_rate_limit` |
+| `reports.py` + `regions.py` | CSV exports (UTF-8 with BOM, fixed columns, cells starting with `=`, `+`, `-`, `@` get a leading quote), the summary behind the Reports page, and the state filter | `csv_stream()`, `average_days_per_stage()`, `in_state()` |
 | `seed.py` | Idempotent bootstrap: bucket, demo users, rules sync, checkpoint tables | `python -m app.seed` |
 | `synthetic.py` | Deterministic synthetic document set with ground truth and planted issues (scans use seeded noise, so OCR results are reproducible) | `python -m app.synthetic` |
+
+#### `notifications/` — messages and the outbox
+
+| File | Does |
+|---|---|
+| `core.py` | `notify()` writes one in-app notification per recipient plus an outbox row per email channel, in the caller's transaction. The `dedupe_key` (which includes the recipient) is unique, so repeats are no-ops. `resolve_recipients()`: institution users; the holder, else the role pool; admins for escalations. Nobody to tell records `notification_skipped` (listed on the admin Delivery tab). A commit that queued mail enqueues delivery |
+| `channels.py` | `DevMailbox` (default; nothing leaves the machine, the rendered email is kept on the delivery row) and `Smtp` (stdlib, used only when `WASP_SMTP_HOST` is set). Dev-only outage switch for demonstrating retries |
+| `delivery.py` | `deliver_pending()`: `FOR UPDATE SKIP LOCKED`, exponential backoff, `dead` after `WASP_NOTIFY_MAX_ATTEMPTS`, each outcome audited; `retry_delivery()`; `attempt_now()` (dev only: one counted attempt without waiting, so *Gave up* can be shown in seconds) |
+| `producers.py` | What is said and to whom: alert raised, overdue, escalated, reopened; acknowledgement on submit; resubmission; clarification; stage entered or sent back; assignment; milestone recorded; decision |
+| `tasks.py` | Celery task `app.notifications.deliver_pending` (queue `monitoring`, run by beat) |
+
+A notification only tells someone what is already recorded; it never changes a case. Delivery
+rows move `pending`, then `sent`, or `failed` (retried at `next_attempt_at`) and finally `dead`
+until an administrator retries them in **Notifications > Delivery**.
 
 #### `api/` — HTTP layer
 
 Thin routers: validate input, enforce visibility, call domain modules, return Pydantic models.
 Visibility rules live in `applications.load_application()` and are reused everywhere: institution
-users see only their own applications, reviewers never see drafts, admins see all; anything not
-visible is a **404** (not 403) so existence isn't leaked.
+users see only their own applications, reviewers never see drafts, committee officers see only
+cases at a committee stage (or assigned to them, or that they handled), admins see all; anything
+not visible is a **404** (not 403) so existence isn't leaked.
 
 | Router | Covers |
 |---|---|
@@ -200,14 +224,21 @@ visible is a **404** (not 403) so existence isn't leaked.
 | `documents.py` | extracted facts and page geometry, original file, rendered page PNGs, re-extraction |
 | `findings.py` | findings with evidence, citations and latest review; re-evaluate |
 | `regulatory.py` | handbook sources (upload, re-ingest), hybrid search, rules list, clause candidates, rule verification |
-| `workflow.py` | case status and audit timeline, finding review, clarification request, approve/reject |
+| `workflow.py` | case status and audit timeline, finding review, clarification request, stage advance/revert, approve/reject |
+| `routing.py` | route preview, routing rules list, admin route override |
+| `queues.py` | role-specific queues, claim / assign / unassign, staff picker |
+| `milestones.py` | committee milestones: list, and record the next one in order (JSON, or a PDF for the visit report) |
+| `journey.py` | next action, journey, pending tasks and document validity (read-only views) |
+| `notifications.py` | the caller's notifications, and the admin outbox, retry, dev-only early attempt and dev-mailbox outage switch |
+| `public.py` | **No sign-in.** Institution lookup, case tracking by reference and AICTE ID, approved-institution counts. Explicit response models, rate limited |
+| `reports.py` | Staff CSV exports (each audited as `report_exported`), the summary, and the admin audit log |
 
 #### `models/` — persistence (SQLAlchemy 2, Alembic migrations in `backend/alembic/`)
 
 | File | Tables |
 |---|---|
 | `identity.py` | `institutions` (tenants), `users` (role, optional institution) |
-| `application.py` | `applications` (declared values, status, clarification, decision), `documents` (versions, extraction results, page geometry), `extracted_facts` (value, raw text, confidence, page, bbox) |
+| `application.py` | `applications` (declared values, status, `routing` record, `assigned_to_id`, clarification, decision), `documents` (versions, extraction results, page geometry), `extracted_facts` (value, raw text, confidence, page, bbox) |
 | `regulatory.py` | `regulatory_sources` (edition, effective dates, ingest status), `regulatory_chunks` (clause text, `vector(384)` embedding, generated `tsvector`), `compliance_rules` (versioned definitions + verification state) |
 | `compliance.py` | `findings` (status, evidence fact ids, citation chunk ids, `is_current`), `review_decisions`, `alerts` (used from M5), `workflow_events` (audit log) |
 | `enums.py` | All status enums, stored as VARCHAR so adding a value needs no migration |
@@ -289,15 +320,37 @@ expiry alert points at** (recorded as `compliance_document_updated`); processing
 | File | Does |
 |---|---|
 | `scenario.py` | The demo story as asserted stages (`draft → submitted → clarification → resubmitted → approved → renewed`), driven through the real HTTP API and worker |
+| `committee.py` | The second story, run after the first: a 300-seat extension whose route is derived as expert visit, claimed by the committee officer, four milestones, advance, approval, notification delivered, and a logged-out lookup that finds the institution (`intake → scrutiny → claimed → visit_booked → milestones → advanced → approved → public`) |
 | `client.py` | Minimal API client (per-role login) and polling helper |
 | `ops.py` | `reset` (dev only; keeps users, rules, handbooks), `preflight` (API, migrations, Redis, S3, worker queues, beat heartbeat, OCR, embedding model **offline**, accounts, rules, handbook, demo files), `prefetch`, `metrics` |
 | `__main__.py` | CLI: `python -m app.demo {prefetch,preflight,reset,load,rehearse,metrics}` |
 
-`rehearse --times N` resets and runs the whole story N times, failing loudly at the first
-unexpected result; `load --stage S` recovers a live demo at any point.
+`rehearse --times N` resets and runs both stories N times, failing loudly at the first
+unexpected result; `load --stage S` recovers a live demo at any point, and
+`load --story committee --stage visit_booked` sets up the expert-visit demo (the visit is booked
+for today, so it can truthfully be recorded as done today).
 
 **To add a monitored obligation:** write a detector `(db, application, now) -> list[Obligation]`
 in `obligations.py`, add it to `DETECTORS`, give it a stable `dedup_key`, and add a test.
+
+**Routing configuration.** `app/routing.yaml` holds the entries (`code`, `version`, `status`,
+`priority`, `applies_to` with optional `when` conditions on declared values and a `states` list,
+`route`, `reason`, `norm_note`). Selection: the latest *active* version of each code, then the
+highest priority that matches. Published versions are never edited: to change a threshold add
+`version: 2`. Every entry is provisional (it carries a `norm_note` saying the mapping is
+illustrative and not yet verified against the handbook).
+
+**To add a routing rule:** add an entry to `routing.yaml` (new `code`, or a new `version` of an
+existing one) and a test in `tests/test_routing.py`. **To add an application type:** a checklist
+in `checklists.py`, an entry in `routing.yaml`, and applicability in `rules.yaml` for any rule
+that should check it (add a new rule version, as `DOC-REQ-001` v2 did).
+
+**Queues and ownership.** `queues.STAGE_OWNER` maps each status to an owner role (reviewer for
+scrutiny and the final decision, committee officer for EVC and SAC/SHC, institution for drafts and
+clarification, the system while checking). `owner_of(application)` is the one place that answers
+"whose turn is it"; an assignee who is deactivated or no longer fits the stage reads as
+unassigned. The assignment is cleared (and audited as `assignment_cleared`) when the case moves
+to a stage its holder can't hold. Staffing events are hidden from institutions' audit trail.
 
 ### Frontend (`frontend/src/`)
 
@@ -313,17 +366,19 @@ Atkinson Hyperlegible Next, designed by the Braille Institute for legibility.
 | `auth.tsx` | `AuthProvider` / `useAuth()` backed by `/auth/me` |
 | `applications.ts` | Typed API client for every endpoint |
 | `index.css` | Design tokens (Tailwind `@theme`): ink, paper, stamp violet, status tones; self-hosted font; focus and reduced-motion rules |
-| `components/ui.tsx` | Shared primitives: buttons, panels, pills, notices, fields, page header, date and value formatting, case references |
+| `components/ui.tsx` | Shared primitives: buttons, panels, pills, notices, fields, page header, date and value formatting, case references, `OwnerBadge`, `DueChip`, `QueueTabs` |
 | `pages/Login.tsx` | Sign-in, illustrated with a real finding; demo-account shortcuts in dev |
 | `pages/Dashboard.tsx` | Overview: cases by stage, the reviewer's work list or the institution's applications and next steps, open alerts |
-| `pages/ApplicationsList.tsx` | Institution's applications / reviewer's queue |
-| `pages/NewApplication.tsx` | Create draft with declared values |
+| `pages/ApplicationsList.tsx` | The work queue: tabs from `/queues` (staff: assigned to me, unassigned, with others, with institution, decided; institution: with you, with AICTE, decided), with claim and assign actions |
+| `pages/NewApplication.tsx` | Create draft with declared values; the "Where this will go" panel shows the derived route live |
 | `pages/ApplicationDetail.tsx` | The case file: header with reference, findings, documents (long groups collapse; files needing attention stay visible), audit trail, and a sticky panel for the next step |
 | `pages/DocumentViewer.tsx` | **Evidence viewer**: page images with clickable bounding boxes per extracted value; `?fact=` preselects |
 | `pages/RulesPage.tsx` | Rules, their norms and verification; find and verify clauses |
 | `pages/HandbookPage.tsx` | Upload/index handbook editions; search them |
 | `pages/AlertsPage.tsx` | Alert center (open / resolved / all); admin scan with optional simulated date |
 | `components/AlertCard.tsx` | Alert with severity, status, due date; acknowledge / upload renewal / resolve with note |
+| `components/RoutePanel.tsx` | `RoutePreviewPanel` (new application) and `RouteSummary` (case file, admin "Change route"), with the provisional note |
+| `components/CaseHolder.tsx` | Claim, assign and release controls, used in queue rows and on the case file |
 | `components/Layout.tsx` | Left rail with role-aware navigation and alert count; horizontal on small screens |
 | `components/FindingsPanel.tsx` | Findings with evidence, citations, provisional/expiring badges, per-finding review |
 | `components/WorkflowPanel.tsx` | Clarification and decision notices, the reviewer's decision panel, audit timeline |
@@ -367,10 +422,40 @@ erDiagram
 
 ---
 
+### Regions
+
+`users.region` (a state name) is the hook for other AICTE regional offices. It is a default
+filter, not a restriction: the work queue, analytics and reports accept `?state=`, the Reports
+page starts on the signed-in user's own region, and staff can always widen it to every state.
+To add a regional office, set `region` on its staff. No code changes. The demo seeds
+`reviewer@wasp.dev` and `committee@wasp.dev` in Tamil Nadu.
+
+### How to add a new process
+
+A "process" is an application type with its own documents, route and stages. Each step is
+configuration, with a test:
+
+1. **Application type and checklist.** Add an `ApplicationType` in `backend/app/checklists.py`
+   (its code, label and required documents). Reuse existing `DocumentType`s where you can.
+2. **Routing entry.** Add an entry in `backend/app/routing.yaml` (new `code`, `version: 1`,
+   `applies_to.application_type`, `route`, `reason`, and a `norm_note` saying the mapping is
+   illustrative until verified). To change an existing entry add `version: 2`; never edit a
+   published version. Add a case to `tests/test_routing.py`.
+3. **Stage template.** If the route has a committee stage with its own steps, add (or version) a
+   template in `backend/app/stages.yaml`. Milestones, the API and the screens follow the template;
+   there is no API change.
+4. **Rules.** Decide which rules apply to the new type in `backend/app/rules/rules.yaml`
+   (`applies_to`). Add a new version of a rule rather than editing one.
+5. **Detector.** For a new deadline or validity obligation, write a detector in
+   `backend/app/monitoring/obligations.py` and add it to `DETECTORS`, with a stable `dedup_key`.
+6. **Words.** Add the type's short code to `TYPE_CODES` (`app/public.py` and `caseRef` in
+   `frontend/src/components/ui.tsx`) so its case reference reads well.
+7. **Check.** `python -m app.demo preflight`, the tests, and a new story if it is demonstrable.
+
 ## API reference
 
 All under `/api`; interactive docs at http://localhost:8000/docs. **I** = institution,
-**R** = reviewer, **A** = admin.
+**R** = reviewer, **C** = committee officer (committee stages only), **A** = admin.
 
 | Method | Path | Who | Purpose |
 |---|---|---|---|
@@ -378,7 +463,15 @@ All under `/api`; interactive docs at http://localhost:8000/docs. **I** = instit
 | POST | `/auth/login` | — | Get a JWT (form: `username`, `password`) |
 | GET | `/auth/me` | any | Current user |
 | GET | `/application-types` | any | Types and their document checklists |
-| GET/POST | `/applications` | any / I | List visible applications / create a draft |
+| GET/POST | `/applications` | any / I | List visible applications / create a draft. The route is derived, never chosen: a `workflow_route` in the body is ignored |
+| POST | `/routing/preview` | any | The route, stages, rule, reason and provisional flag for a type and declared values (powers "Where this will go") |
+| GET | `/routing/rules` | R, A | Routing entries with versions and norm notes |
+| POST | `/applications/{id}/route` | A | Override the derived route (reason required; only while the case is in scrutiny) |
+| GET | `/queues` | any | The caller's queue in groups: staff get *assigned to me, unassigned, with others, with institution, decided*; institutions get *with you, with AICTE, decided* |
+| POST | `/applications/{id}/claim` | R, C, A | Claim an unassigned case in your queue (409 if someone already holds it) |
+| POST | `/applications/{id}/assign` | R, A | Assign to a user who holds the role that owns the current stage (422 otherwise) |
+| POST | `/applications/{id}/unassign` | R, C, A | Release a case (reviewers and admins any case; others only their own) |
+| GET | `/users?role=` | R, A | Active staff for assignment pickers: id, name, role |
 | GET | `/applications/{id}` | any | Detail, current documents, checklist status |
 | POST | `/applications/{id}/documents` | I | Upload (`file`, `doc_type`, optional `replaces_id`) |
 | DELETE | `/applications/{id}/documents/{doc}` | I | Delete (drafts only) |
@@ -393,9 +486,30 @@ All under `/api`; interactive docs at http://localhost:8000/docs. **I** = instit
 | POST | `/findings/{id}/review` | R, A | Confirm or override (override needs a comment) |
 | POST | `/applications/{id}/clarification` | R, A | Ask the institution to fix findings |
 | POST | `/applications/{id}/decision` | R, A | Approve or reject (approval blocked while findings are unreviewed or confirmed, or committee stages on the route are incomplete) |
-| POST | `/applications/{id}/stage` | R, A | Advance to the next committee stage on the route (EVC, SAC/SHC) or revert one stage; reason required |
+| POST | `/applications/{id}/stage` | R, C, A | Advance to the next committee stage on the route (EVC, SAC/SHC) or revert one stage; reason required |
 | GET | `/applications/{id}/ai-brief` | R, A | Advisory summary of open findings and a draft clarification notice (local LLM if enabled, else built from the findings) |
-| GET | `/applications/analytics` | R, A | Submitted applications by stage and route, pending ones by age, counts by state |
+| GET | `/applications/{id}/milestones` | any | Committee milestones. Staff see everything recorded; institutions only done or pending, plus the visit date and panel size |
+| POST | `/applications/{id}/milestones/{kind}` | R, C, A | Record a milestone, in order (409 otherwise). `report_uploaded` is a multipart PDF stored as an internal `evc_report` document (404 for institutions). Recommendations are advisory and never change the status |
+| GET | `/applications/{id}/next-action` | any | Owner, whether it is your turn (`act`, `wait`, `done`), the action in plain words, due date and what blocks it |
+| GET | `/applications/{id}/journey` | any | Stages along the route with state and entry date, committee milestones as sub-steps (institutions get no names or deadlines) |
+| GET | `/applications/{id}/document-validity` | any | Each current certificate: `valid`, `expiring`, `expired` or `unreadable`, days left, document and fact ids for the evidence viewer |
+| GET | `/pending-tasks` | any | Your actionable items grouped overdue, due this week, later, waiting on others |
+| GET | `/notifications?unread=` | any | Your notifications (never anyone else's) |
+| GET | `/notifications/unread-count` | any | Count for the bell |
+| POST | `/notifications/{id}/read`, `/notifications/read-all` | any | Mark read (404 for someone else's) |
+| GET | `/notifications/outbox` | A | Delivery counts, failed and dead rows with errors, latest dev-mailbox emails, notifications with nobody to tell |
+| POST | `/notifications/deliveries/{id}/retry` | A | Put a failed or dead delivery back in the outbox |
+| POST | `/notifications/deliveries/{id}/attempt` | A | Dev only: try a retrying delivery now. Counts as an attempt, so five on a broken mailbox end in `dead` |
+| POST | `/notifications/dev-mailbox/outage` | A | Dev only: make the dev mailbox fail or recover |
+| GET | `/public/institutions?q=&state=&academic_year=&limit=&offset=` | — | Institutions with an approved application: name, AICTE ID, city, state, and per approval the type, programme, year and date. `limit` is capped at 50 |
+| GET | `/public/institutions/{aicte_id}` | — | One such institution (404 if unknown or nothing is approved) |
+| GET | `/public/track?reference=&aicte_id=` | — | The coarse step of a case (Received, Under scrutiny, With the committee, Awaiting decision, Decided) and the date. A wrong pair is the same 404 as an unknown case |
+| GET | `/public/stats` | — | Approved institutions by state (cacheable) |
+| GET | `/reports/applications.csv`, `/reports/alerts.csv` | R, C, A | CSV exports. Filters `status`, `route`, `state`, `date_from`, `date_to`. Committee officers get only the cases they can see. Each export is audited |
+| GET | `/reports/audit.csv?application_id=` | R, C, A | One case's audit trail as CSV (admins may omit the case for the whole log) |
+| GET | `/reports/summary` | R, C, A | Average days per stage, cases by route, overdue milestones, review-time breaches, failing notifications |
+| GET | `/reports/audit-log` | A | The audit trail, newest first, filtered by actor, case, event type and date, paged |
+| GET | `/applications/analytics` | R, C, A | Submitted applications by stage and route, pending ones by age, counts by state |
 | GET/POST | `/regulatory/sources` | R, A / A | List / upload a handbook edition |
 | POST | `/regulatory/sources/{id}/reingest` | A | Re-index |
 | GET | `/regulatory/search?q=` | R, A | Hybrid clause search |
@@ -419,6 +533,7 @@ All under `/api`; interactive docs at http://localhost:8000/docs. **I** = instit
 | `app.workflow.advance_case` | `default` | submit, resubmit, extraction finished, reviewer actions |
 | `app.monitoring.scan_application` | `monitoring` | extraction finished, any workflow transition |
 | `app.monitoring.scan_all` | `monitoring` | Celery beat, every `WASP_MONITORING_INTERVAL_SECONDS` |
+| `app.notifications.deliver_pending` | `monitoring` | Celery beat every `WASP_NOTIFY_INTERVAL_SECONDS`, and right after a commit that queued mail |
 
 Tasks are idempotent and use late acknowledgement, so a crashed worker's task is redelivered
 safely. If Redis is down, uploads still succeed and documents stay `pending` until reprocessed.
@@ -447,8 +562,18 @@ provides dev defaults.
 | `WASP_MONITORING_INTERVAL_SECONDS` | `3600` (`300` in compose) | Scheduled scan interval |
 | `WASP_EXPIRY_WARNING_DAYS` / `WASP_EXPIRY_URGENT_DAYS` | `90` / `30` | Certificate expiry → medium / high alert |
 | `WASP_CLARIFICATION_RESPONSE_DAYS` | `15` | Institution's response deadline |
-| `WASP_REVIEW_SLA_DAYS` | `7` | Reviewer's target time to act |
+| `WASP_REVIEW_SLA_DAYS` | `7` | Reviewer's target time to act; also the due date on staff queue rows |
 | `WASP_ESCALATE_AFTER_DAYS` | `7` | Overdue this long → escalated |
+| `WASP_EVC_SCHEDULE_DAYS` | `10` | A committee stage's visit or hearing is to be scheduled within this many days of entering it |
+| `WASP_EVC_REPORT_DAYS` | `7` | The visit report is due this many days after the visit |
+| `WASP_MILESTONE_NOTICE_DAYS` | `2` | The committee is alerted this many days before a milestone falls due |
+| `WASP_NOTIFY_INTERVAL_SECONDS` | `60` | How often beat delivers pending messages |
+| `WASP_NOTIFY_BACKOFF_SECONDS` / `_CAP_SECONDS` | `60` / `3600` | First retry delay, doubled each attempt, and its cap |
+| `WASP_NOTIFY_MAX_ATTEMPTS` | `5` | Then the delivery is `dead` until an admin retries it |
+| `WASP_NOTIFY_DELIVER_ON_COMMIT` | `true` | Enqueue delivery right after a commit that queued mail (tests turn it off) |
+| `WASP_PUBLIC_RATE_LIMIT_PER_MINUTE` | `60` | Requests per minute per client address for `/api/public/*`; beyond it, 429 with `Retry-After`. Counts live in Redis; if Redis is down the pages stay up |
+| `WASP_PUBLIC_BASE_URL` | `http://localhost:5173` | Prefix of the links inside emails |
+| `WASP_SMTP_HOST` / `_PORT` / `_USER` / `_PASSWORD` / `_FROM` / `_STARTTLS` | empty / `587` / empty / empty / `wasp@localhost` / `true` | Setting the host switches the email channel from the dev mailbox to SMTP |
 | `OMP_THREAD_LIMIT` | `1` (compose) | One Tesseract thread per worker process |
 | `WASP_STORAGE_BACKEND` / `WASP_LOCAL_STORAGE_DIR` | `s3` / `./data/documents` | `local` stores documents in a directory instead of S3 (running without Docker) |
 | `WASP_LLM_ENABLED` / `WASP_LLM_MODEL_ID` / `WASP_LLM_MAX_NEW_TOKENS` | `false` / empty / `220` | Optional local LLM for the reviewer brief; needs `torch` and `transformers`, which the image doesn't include |
@@ -549,10 +674,17 @@ small PRs; keep `main` demo-able.
   list ↔ certificate) are the backstop; don't rely on the confidence threshold alone.
 - **Pattern-based extraction.** Works on the layouts it was written for; real documents vary. An
   LLM fallback for fields the patterns miss is planned once a provider is chosen.
-- **Single decision role.** Any reviewer can approve/reject; production needs a separate,
-  authorized approver role.
-- **In-app alerts only.** Email/SMS delivery isn't wired yet; alerts are the notification record,
-  so a delivery channel means sending on `alert_raised` / `alert_escalated` events.
+- **One kind of decider.** Any reviewer can approve or reject; production may want a separate
+  approver role. The committee officer cannot decide, and a committee stage can't be advanced
+  until its milestones are recorded.
+- **Routing is illustrative.** Which application types need an expert visit, and the intake
+  threshold, are placeholders marked provisional until verified against the handbook.
+- **No real email provider.** Notifications are in-app and go to the dev mailbox. SMTP is wired
+  (set `WASP_SMTP_HOST`) but untested against a real provider; there is no SMS or push.
+- **Public pages are demonstration data.** They show a disclaimer, and the rate limit uses the
+  socket address (behind a proxy, configure the proxy to pass the real client address through).
+- **Time travel leaves traces.** Simulated-date scans (dev) persist alerts; `rehearse` or
+  `load` resets them.
 - **Approved applications aren't re-evaluated** when a renewal is uploaded: monitoring clears the
   alert, but findings stay as they were at decision time.
 

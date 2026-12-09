@@ -46,7 +46,7 @@ export default function HandbookPage() {
                         <Pill tone="info">Indexing…</Pill>
                       )}
                       {s.source_url && (
-                        <a href={s.source_url} target="_blank" rel="noreferrer" className="text-stamp hover:underline">
+                        <a href={s.source_url} target="_blank" rel="noreferrer" className="text-link underline underline-offset-2 hover:text-ink-hover">
                           Official copy
                         </a>
                       )}

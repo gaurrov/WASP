@@ -25,30 +25,16 @@ from sqlalchemy import select
 
 from app.audit import record_event
 from app.db import SessionLocal
+from app.milestones import ensure_stage_milestones, missing_milestones
 from app.models import Application, Document, Finding
 from app.models.enums import ApplicationStatus, FindingStatus, ProcessingStatus, WorkflowRoute
+from app.notifications import producers
+from app.queues import COMMITTEE_STAGES, clear_stale_assignment
+from app.routing import ROUTE_STAGES
 from app.rules.engine import active_rules, evaluate
 from app.workflow.affected import affected_rule_codes, changed_documents, document_snapshot
 
 CLEAN = {FindingStatus.PASS, FindingStatus.NOT_APPLICABLE}
-
-ROUTE_STAGES: dict[WorkflowRoute, list[ApplicationStatus]] = {
-    WorkflowRoute.SCRUTINY_ONLY: [
-        ApplicationStatus.NEEDS_REVIEW,
-        ApplicationStatus.READY_FOR_DECISION,
-    ],
-    WorkflowRoute.SCRUTINY_EVC: [
-        ApplicationStatus.NEEDS_REVIEW,
-        ApplicationStatus.EVC_REVIEW,
-        ApplicationStatus.READY_FOR_DECISION,
-    ],
-    WorkflowRoute.EVC_SAC_SHC: [
-        ApplicationStatus.NEEDS_REVIEW,
-        ApplicationStatus.EVC_REVIEW,
-        ApplicationStatus.SAC_SHC_REVIEW,
-        ApplicationStatus.READY_FOR_DECISION,
-    ],
-}
 
 
 def stage_neighbors(
@@ -133,6 +119,7 @@ def evaluate_rules(state: CaseState) -> CaseState:
             ladder[1] if all(s in CLEAN for s in statuses) else ApplicationStatus.NEEDS_REVIEW
         )
         round_no = state.get("round", 0) + 1
+        clear_stale_assignment(db, application, None)
         record_event(
             db,
             "application_evaluated",
@@ -145,6 +132,10 @@ def evaluate_rules(state: CaseState) -> CaseState:
             findings={s.value: statuses.count(s) for s in FindingStatus if statuses.count(s)},
             new_findings=len(findings),
         )
+        # After the evaluation event, so the audit trail reads in the order things happened.
+        ensure_stage_milestones(db, application, previous_status)
+        if application.status != previous_status:
+            producers.stage_entered(db, application, f"round-{round_no}")
         db.commit()
     return {"evaluated_documents": current, "rechecked": rechecked, "round": round_no}
 
@@ -160,12 +151,14 @@ def request_clarification(state: CaseState) -> CaseState:
         application = _application(db, state)
         previous = application.status
         application.status = ApplicationStatus.CLARIFICATION_REQUESTED
+        requested_at = datetime.now(UTC)
         application.clarification = {
             "message": event["message"],
             "finding_ids": event["finding_ids"],
             "requested_by": event["actor_id"],
-            "requested_at": datetime.now(UTC).isoformat(),
+            "requested_at": requested_at.isoformat(),
         }
+        clear_stale_assignment(db, application, uuid.UUID(event["actor_id"]))
         record_event(
             db,
             "clarification_requested",
@@ -175,6 +168,14 @@ def request_clarification(state: CaseState) -> CaseState:
             to_status=application.status,
             message=event["message"],
             finding_ids=event["finding_ids"],
+        )
+        ensure_stage_milestones(db, application, previous, uuid.UUID(event["actor_id"]))
+        producers.clarification_requested(
+            db,
+            application,
+            event["message"],
+            requested_at.isoformat(),
+            producers.respond_by(application),
         )
         db.commit()
     return {}
@@ -192,12 +193,14 @@ def finalize(state: CaseState) -> CaseState:
         application = _application(db, state)
         previous = application.status
         application.status = ApplicationStatus.APPROVED if approved else ApplicationStatus.REJECTED
+        decided_at = datetime.now(UTC).isoformat()
         application.decision = {
             "decision": event["decision"],
             "reason": event["reason"],
             "decided_by": event["actor_id"],
-            "decided_at": datetime.now(UTC).isoformat(),
+            "decided_at": decided_at,
         }
+        clear_stale_assignment(db, application, uuid.UUID(event["actor_id"]))
         record_event(
             db,
             "application_decided",
@@ -208,6 +211,8 @@ def finalize(state: CaseState) -> CaseState:
             decision=event["decision"],
             reason=event["reason"],
         )
+        ensure_stage_milestones(db, application, previous, uuid.UUID(event["actor_id"]))
+        producers.decision_made(db, application, event["decision"], event["reason"], decided_at)
         db.commit()
     return {}
 
@@ -220,16 +225,41 @@ def transition_stage(state: CaseState) -> CaseState:
         application = _application(db, state)
         prev_stage, next_stage = stage_neighbors(application)
         target = next_stage if direction == "advance_stage" else prev_stage
+        actor = uuid.UUID(event["actor_id"])
+        # The API checks this too; here it stops a stale request from skipping the gate.
+        if (
+            direction == "advance_stage"
+            and application.status in COMMITTEE_STAGES
+            and (missing := missing_milestones(db, application))
+        ):
+            record_event(
+                db,
+                "stage_advance_blocked",
+                application_id=application.id,
+                actor_id=actor,
+                missing=missing,
+            )
+            db.commit()
+            return {}
         if target is not None:
             previous = application.status
             application.status = target
+            clear_stale_assignment(db, application, actor)
             record_event(
                 db,
                 "stage_advanced" if direction == "advance_stage" else "stage_reverted",
                 application_id=application.id,
-                actor_id=uuid.UUID(event["actor_id"]),
+                actor_id=actor,
                 from_status=previous,
                 to_status=target,
+                reason=event.get("reason", ""),
+            )
+            ensure_stage_milestones(db, application, previous, actor)
+            producers.stage_entered(
+                db,
+                application,
+                datetime.now(UTC).isoformat(),
+                reverted=direction == "revert_stage",
                 reason=event.get("reason", ""),
             )
             db.commit()

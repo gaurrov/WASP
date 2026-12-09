@@ -7,7 +7,7 @@ from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.api.applications import load_application
+from app.api.applications import load_application, require_case_actor
 from app.audit import record_event
 from app.auth import CurrentUser, require_roles
 from app.config import get_settings
@@ -209,6 +209,7 @@ def reevaluate(application_id: uuid.UUID, user: Staff, db: DB) -> dict[str, str]
     application = load_application(db, application_id, user)
     if application.status == ApplicationStatus.DRAFT:
         raise HTTPException(status_code=409, detail="Drafts are evaluated after submission")
+    require_case_actor(application, user)
     record_event(db, "evaluation_requested", application_id=application.id, actor_id=user.id)
     db.commit()
     send_event(application.id, {"type": "reevaluate", "actor_id": str(user.id)})

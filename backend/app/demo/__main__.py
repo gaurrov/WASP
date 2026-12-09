@@ -4,10 +4,13 @@
   python -m app.demo preflight             # is everything the demo needs up?
   python -m app.demo reset                 # wipe applications (dev only)
   python -m app.demo load --stage STAGE    # jump to a point in the story (resets first)
+  python -m app.demo load --story committee --stage visit_booked   # the expert-visit story
   python -m app.demo rehearse --times 5    # run the whole story N times, asserting each step
   python -m app.demo metrics               # measured pitch numbers (writes /data/METRICS.md)
 
 Stages: draft, submitted, clarification, resubmitted, approved, renewed.
+Committee story stages: intake, scrutiny, claimed, visit_booked, milestones, advanced, approved,
+public. `rehearse` runs the main story, then the committee story.
 """
 
 import argparse
@@ -16,7 +19,7 @@ import time
 import traceback
 from pathlib import Path
 
-from app.demo import ops, scenario
+from app.demo import committee, ops, scenario
 from app.demo.client import DemoError
 
 
@@ -31,7 +34,8 @@ def main() -> int:
     sub.add_parser("preflight")
     sub.add_parser("reset")
     load_cmd = sub.add_parser("load")
-    load_cmd.add_argument("--stage", choices=scenario.STAGES, default="submitted")
+    load_cmd.add_argument("--story", choices=["main", "committee"], default="main")
+    load_cmd.add_argument("--stage", choices=[*scenario.STAGES, *committee.STAGES])
     load_cmd.add_argument("--keep", action="store_true", help="don't reset first")
     rehearse_cmd = sub.add_parser("rehearse")
     rehearse_cmd.add_argument("--times", type=int, default=1)
@@ -50,8 +54,21 @@ def main() -> int:
         ops.require_dev()
         if not args.keep:
             ops.reset()
-        demo = scenario.run(until=args.stage)
-        print(f"Loaded stage '{args.stage}': http://localhost:5173/applications/{demo.app_id}")
+        if args.story == "committee":
+            story = args.stage or "visit_booked"
+            if story not in committee.STAGES:
+                raise SystemExit(f"committee stages: {', '.join(committee.STAGES)}")
+            ops.reset()
+            case = committee.run(until=story)
+            print(
+                f"Loaded committee stage '{story}': http://127.0.0.1:5173/applications/{case.app_id}"
+            )
+        else:
+            stage = args.stage or "submitted"
+            if stage not in scenario.STAGES:
+                raise SystemExit(f"main stages: {', '.join(scenario.STAGES)}")
+            demo = scenario.run(until=stage)
+            print(f"Loaded stage '{stage}': http://127.0.0.1:5173/applications/{demo.app_id}")
     elif args.command == "rehearse":
         return rehearse(args.times)
     elif args.command == "metrics":
@@ -76,9 +93,19 @@ def rehearse(times: int) -> int:
             return 1
         runs.append(demo)
         steps = " · ".join(f"{k} {v:.1f}s" for k, v in demo.timings.items())
-        print(f"Run {i}/{times}: passed in {time.perf_counter() - start:.1f}s  ({steps})")
+        print(f"Run {i}/{times}: story 1 passed in {time.perf_counter() - start:.1f}s  ({steps})")
+        # The second story runs after the first, on the same data.
+        second = time.perf_counter()
+        try:
+            story = committee.run()
+        except (DemoError, Exception) as exc:  # noqa: BLE001 — report which run/stage broke
+            print(f"Run {i}/{times}: committee story FAILED — {exc}")
+            traceback.print_exc()
+            return 1
+        steps = " · ".join(f"{k} {v:.1f}s" for k, v in story.timings.items())
+        print(f"Run {i}/{times}: story 2 passed in {time.perf_counter() - second:.1f}s  ({steps})")
     caught, total = sum(runs[-1].detected.values()), len(runs[-1].detected)
-    print(f"\n{times}/{times} rehearsals passed; {caught}/{total} planted issues caught.")
+    print(f"\n{times}/{times} rehearsals passed (both stories); {caught}/{total} issues caught.")
     ops.reset()
     return 0
 

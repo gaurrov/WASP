@@ -90,6 +90,36 @@ export interface DocumentDetail {
   facts: Fact[];
 }
 
+export interface RoutingInfo {
+  rule_code: string | null;
+  version: number | null;
+  reason: string;
+  derived_at: string | null;
+  /** An administrator changed the route. Who and why are shown to staff only. */
+  overridden: boolean;
+  overridden_by: string | null;
+  overridden_by_name: string | null;
+  override_reason: string | null;
+  provisional: boolean;
+  norm_note: string | null;
+}
+
+export type OwnerRole = "institution" | "reviewer" | "committee_officer" | "system" | "none";
+
+/** Whose turn it is. The person is set only for staff, and only when someone holds the case. */
+export interface Owner {
+  role: OwnerRole;
+  user_id: string | null;
+  name: string | null;
+}
+
+/** The person holding the case. Staff only, and only when someone does. */
+export interface Assignee {
+  user_id: string;
+  name: string;
+  role: "reviewer" | "committee_officer" | "admin";
+}
+
 export interface ApplicationSummary {
   id: string;
   institution_id: string;
@@ -98,6 +128,10 @@ export interface ApplicationSummary {
   application_type_label: string;
   academic_year: string;
   workflow_route: WorkflowRoute;
+  /** Null for applications created before automatic routing. */
+  routing: RoutingInfo | null;
+  owner: Owner;
+  assigned_to: Assignee | null;
   status: ApplicationStatus;
   submitted_at: string | null;
   created_at: string;
@@ -138,9 +172,81 @@ export const fetchAnalytics = () => api<Analytics>("/applications/analytics");
 export const createApplication = (body: {
   application_type: string;
   academic_year: string;
-  workflow_route?: WorkflowRoute;
   declared: DeclaredValues;
 }) => apiJson<ApplicationDetail>("/applications", "POST", body);
+
+// --- Routing ----------------------------------------------------------------------------
+
+export interface RoutePreview {
+  route: WorkflowRoute;
+  stages: ApplicationStatus[];
+  rule_code: string | null;
+  version: number | null;
+  reason: string;
+  provisional: boolean;
+  norm_note: string;
+}
+
+export const previewRoute = (body: {
+  application_type: string;
+  academic_year?: string;
+  declared: { programme?: string; sanctioned_intake?: number; faculty_count?: number };
+}) => apiJson<RoutePreview>("/routing/preview", "POST", body);
+
+export const overrideRoute = (id: string, body: { route: WorkflowRoute; reason: string }) =>
+  apiJson<ApplicationDetail>(`/applications/${id}/route`, "POST", body);
+
+export interface RoutingRule {
+  code: string;
+  version: number;
+  status: string;
+  priority: number;
+  application_type: string;
+  conditions: string[];
+  states: string[];
+  route: WorkflowRoute;
+  reason: string;
+  provisional: boolean;
+  norm_note: string;
+}
+
+export const fetchRoutingRules = () => api<RoutingRule[]>("/routing/rules");
+
+// --- Queues and assignment ---------------------------------------------------------------
+
+export interface QueueItem extends ApplicationSummary {
+  due_at: string | null;
+  waiting_since: string;
+}
+
+export interface QueueGroup {
+  key: string;
+  label: string;
+  items: QueueItem[];
+}
+
+export interface Queues {
+  view: "staff" | "institution";
+  groups: QueueGroup[];
+}
+
+export interface StaffUser {
+  id: string;
+  full_name: string;
+  role: "reviewer" | "committee_officer" | "admin";
+}
+
+export const fetchQueues = () => api<Queues>("/queues");
+export const fetchStaff = () => api<StaffUser[]>("/users");
+export const claimCase = (id: string) =>
+  api<ApplicationSummary>(`/applications/${id}/claim`, { method: "POST" });
+export const unassignCase = (id: string) =>
+  api<ApplicationSummary>(`/applications/${id}/unassign`, { method: "POST" });
+export const assignCase = (id: string, userId: string, note?: string) =>
+  apiJson<ApplicationSummary>(`/applications/${id}/assign`, "POST", {
+    user_id: userId,
+    note: note || null,
+  });
 
 export const submitApplication = (id: string) =>
   api<ApplicationDetail>(`/applications/${id}/submit`, { method: "POST" });
@@ -181,6 +287,9 @@ export async function fetchPageImage(documentId: string, page: number): Promise<
 }
 
 export const humanize = (s: string) => s.replaceAll("_", " ").replace(/^./, (c) => c.toUpperCase());
+
+/** Sentence-case text for an enum value, keeping acronyms (EVC, SAC/SHC) intact. */
+export const lowerFirst = (s: string) => (/^[A-Z]{2}/.test(s) ? s : s.replace(/^./, (c) => c.toLowerCase()));
 
 /** Opens a document in a new tab. Fetches with the bearer token, since a plain link can't. */
 export async function openDocument(documentId: string): Promise<void> {
@@ -348,6 +457,8 @@ export interface Workflow {
   decision: { decision: "approve" | "reject"; reason: string; decided_at: string } | null;
   unreviewed_findings: number;
   confirmed_deficiencies: number;
+  /** Milestones still to record before the committee stage can be advanced (staff only). */
+  missing_milestones: string[];
   events: WorkflowEvent[];
 }
 
@@ -383,8 +494,14 @@ export type AlertStatus =
 
 export interface Alert {
   id: string;
-  alert_type: "certificate_expiry" | "clarification_response" | "review_sla" | string;
-  audience: "institution" | "reviewer";
+  alert_type:
+    | "certificate_expiry"
+    | "clarification_response"
+    | "review_sla"
+    | "milestone_due"
+    | "evc_visit_upcoming"
+    | string;
+  audience: "institution" | "reviewer" | "committee";
   severity: Severity;
   status: AlertStatus;
   title: string;

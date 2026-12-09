@@ -12,8 +12,11 @@ _server_url, _, _ = _base_url.rpartition("/")
 os.environ["WASP_DATABASE_URL"] = f"{_server_url}/wasp_test"
 os.environ["WASP_S3_BUCKET"] = "wasp-test"
 os.environ["WASP_CELERY_EAGER"] = "true"  # run document processing inline
+# Mail is delivered by explicit deliver_pending() calls in tests, not as a side effect of commits.
+os.environ["WASP_NOTIFY_DELIVER_ON_COMMIT"] = "false"
 
 from collections.abc import Callable, Iterator  # noqa: E402
+from datetime import date  # noqa: E402
 
 import pytest  # noqa: E402
 from alembic import command  # noqa: E402
@@ -26,9 +29,12 @@ from app.db import SessionLocal, engine  # noqa: E402
 from app.main import app  # noqa: E402
 from app.models import Base, Institution, User  # noqa: E402
 from app.models.enums import UserRole  # noqa: E402
+from app.notifications.channels import MemoryOutageFlag, set_outage_flag  # noqa: E402
+from app.ratelimit import MemoryStore, set_store  # noqa: E402
 from app.rules.engine import sync_rules  # noqa: E402
 from app.storage import ensure_bucket  # noqa: E402
 from app.workflow.runner import setup_checkpointer  # noqa: E402
+from tests.fixtures import report_pdf  # noqa: E402
 
 PASSWORD = "test-password"
 
@@ -56,6 +62,22 @@ def clean_tables() -> Iterator[None]:
     )
     with engine.begin() as conn:
         conn.execute(text(f"TRUNCATE {tables} CASCADE"))
+
+
+@pytest.fixture(autouse=True)
+def rate_limit_store() -> Iterator[MemoryStore]:
+    """Each test counts public requests in its own memory, never in the shared Redis."""
+    store = MemoryStore()
+    set_store(store)
+    yield store
+
+
+@pytest.fixture(autouse=True)
+def outage_flag() -> Iterator[MemoryOutageFlag]:
+    """The simulated mailbox outage lives in memory per test, never in the shared Redis."""
+    flag = MemoryOutageFlag()
+    set_outage_flag(flag)
+    yield flag
 
 
 @pytest.fixture
@@ -106,3 +128,48 @@ def make_user(make_institution) -> Callable[..., User]:
 
 def auth_headers(user: User) -> dict[str, str]:
     return {"Authorization": f"Bearer {create_access_token(user)}"}
+
+
+def milestone_payload(kind: str, recommendation: str = "supports") -> dict:
+    """A valid body for each milestone kind in app/stages.yaml (the report is a file)."""
+    today = date.today()
+    return {
+        "visit_scheduled": {
+            "visit_date": today.isoformat(),
+            "panel": ["A. Rao", "B. Iyer"],
+        },
+        "hearing_scheduled": {
+            "hearing_date": today.isoformat(),
+            "panel": ["C. Nair"],
+        },
+        "visit_completed": {"visited_on": today.isoformat(), "notes": "Labs inspected."},
+        "hearing_held": {"held_on": today.isoformat()},
+        "recommendation": {
+            "value": recommendation,
+            "rationale": "The facilities match what the institution declared.",
+        },
+    }[kind]
+
+
+def record_milestone(client, user: User, app_id, kind: str, **kwargs):
+    """POST one milestone; `report_uploaded` sends a PDF, the rest send JSON."""
+    path = f"/api/applications/{app_id}/milestones/{kind}"
+    if kind == "report_uploaded":
+        files = {"file": ("report.pdf", kwargs.get("pdf") or report_pdf(), "application/pdf")}
+        return client.post(path, files=files, headers=auth_headers(user))
+    body = kwargs.get("body") or milestone_payload(kind, kwargs.get("recommendation", "supports"))
+    return client.post(path, json=body, headers=auth_headers(user))
+
+
+def complete_milestones(client, user: User, app_id, recommendation: str = "supports") -> dict:
+    """Record every remaining milestone of the case's committee stage, in order."""
+    while True:
+        res = client.get(f"/api/applications/{app_id}/milestones", headers=auth_headers(user))
+        assert res.status_code == 200, res.text
+        view = res.json()
+        if view["next_kind"] is None:
+            return view
+        done = record_milestone(
+            client, user, app_id, view["next_kind"], recommendation=recommendation
+        )
+        assert done.status_code == 201, done.text

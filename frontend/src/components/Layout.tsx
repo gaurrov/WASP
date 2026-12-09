@@ -1,11 +1,18 @@
 import { useQuery } from "@tanstack/react-query";
-import { BellRing, BookOpen, FolderOpen, LayoutGrid, LogOut, Scale } from "lucide-react";
+import { Bell, BellRing, BookOpen, FileBarChart, FolderOpen, LayoutGrid, LogOut, Scale } from "lucide-react";
 import type { ReactNode } from "react";
 import { Link, NavLink } from "react-router";
 import { fetchAlertSummary } from "../applications";
+import { canReview } from "../api";
 import { useAuth } from "../auth";
+import { fetchUnreadCount } from "../notifications";
 
-const ROLE_LABEL = { institution: "Institution", reviewer: "AICTE reviewer", admin: "Administrator" };
+const ROLE_LABEL = {
+  institution: "Institution",
+  reviewer: "AICTE reviewer",
+  committee_officer: "Committee officer",
+  admin: "Administrator",
+};
 
 /** WASP mark: a case-file seal. */
 export function Mark({ className = "size-8" }: { className?: string }) {
@@ -25,6 +32,17 @@ export function Mark({ className = "size-8" }: { className?: string }) {
   );
 }
 
+interface NavItem {
+  to: string;
+  label: string;
+  icon: typeof Bell;
+  end?: boolean;
+  count?: number;
+  urgent?: boolean;
+  quiet?: boolean;
+  word?: string;
+}
+
 export default function Layout({ children }: { children: ReactNode }) {
   const { user, logout } = useAuth();
   const { data: summary } = useQuery({
@@ -33,14 +51,24 @@ export default function Layout({ children }: { children: ReactNode }) {
     enabled: !!user,
     refetchInterval: 30_000,
   });
+  const { data: unread } = useQuery({
+    queryKey: ["notifications", "unread-count"],
+    queryFn: fetchUnreadCount,
+    enabled: !!user,
+    refetchInterval: 30_000,
+  });
   if (!user) return null;
 
-  const isStaff = user.role !== "institution";
-  const items = [
+  const queueLabels = { institution: "Applications", committee_officer: "My queue" } as Record<string, string>;
+  const queueLabel = queueLabels[user.role] ?? "Work queue";
+  const items: NavItem[] = [
     { to: "/", label: "Overview", icon: LayoutGrid, end: true },
-    { to: "/applications", label: isStaff ? "Review queue" : "Applications", icon: FolderOpen },
+    { to: "/applications", label: queueLabel, icon: FolderOpen },
     { to: "/alerts", label: "Alerts", icon: BellRing, count: summary?.open, urgent: !!summary?.critical },
-    ...(isStaff
+    // Messages, not obligations: the badge is ink, so it never reads as an alert.
+    { to: "/notifications", label: "Notifications", icon: Bell, count: unread?.unread, quiet: true, word: "unread" },
+    ...(user.role !== "institution" ? [{ to: "/reports", label: "Reports", icon: FileBarChart }] : []),
+    ...(canReview(user.role)
       ? [
           { to: "/rules", label: "Rules", icon: Scale },
           { to: "/handbook", label: "Handbook", icon: BookOpen },
@@ -70,14 +98,16 @@ export default function Layout({ children }: { children: ReactNode }) {
           aria-label="Main"
           className="flex gap-1 overflow-x-auto px-3 pb-3 [scrollbar-width:none] lg:flex-1 lg:flex-col lg:overflow-visible lg:pb-0"
         >
-          {items.map(({ to, label, icon: Icon, end, count, urgent }) => (
+          {items.map(({ to, label, icon: Icon, end, count, urgent, quiet, word }) => (
             <NavLink key={to} to={to} end={end} className={navLink}>
               <Icon size={18} strokeWidth={1.75} aria-hidden />
               <span className="flex-1 whitespace-nowrap">{label}</span>
               {!!count && (
                 <span
-                  className={`rounded-full px-1.5 text-xs leading-5 font-bold text-white ${urgent ? "bg-fail" : "bg-review"}`}
-                  aria-label={`${count} open`}
+                  className={`rounded-full px-1.5 text-xs leading-5 font-bold text-white ${
+                    quiet ? "bg-ink" : urgent ? "bg-fail" : "bg-review"
+                  }`}
+                  aria-label={`${count} ${word ?? "open"}`}
                 >
                   {count}
                 </span>
@@ -97,9 +127,22 @@ export default function Layout({ children }: { children: ReactNode }) {
       </aside>
 
       <div className="min-w-0">
-        <div className="flex items-center justify-end gap-3 border-b bg-sheet px-5 py-2 text-sm lg:hidden">
-          <span className="text-muted">{user.full_name}</span>
-          <button onClick={logout} className="text-muted hover:text-ink">
+        <div className="flex items-center justify-end gap-4 border-b bg-sheet px-5 py-2 text-sm lg:hidden">
+          <Link
+            to="/notifications"
+            className="relative mr-auto inline-flex items-center gap-2 py-1 font-medium text-ink"
+            aria-label={unread?.unread ? `Notifications, ${unread.unread} unread` : "Notifications"}
+          >
+            <Bell size={18} strokeWidth={1.75} aria-hidden />
+            Notifications
+            {!!unread?.unread && (
+              <span className="rounded-full bg-ink px-1.5 text-xs leading-5 font-bold text-white" aria-hidden>
+                {unread.unread}
+              </span>
+            )}
+          </Link>
+          <span className="min-w-0 truncate text-muted">{user.full_name}</span>
+          <button onClick={logout} className="whitespace-nowrap text-muted hover:text-ink">
             Sign out
           </button>
         </div>

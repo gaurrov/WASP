@@ -5,7 +5,7 @@ import pytest
 
 from app import synthetic
 from app.models.enums import UserRole
-from tests.conftest import auth_headers
+from tests.conftest import auth_headers, complete_milestones
 from tests.fixtures import demo_documents
 from tests.test_applications import NEW_APP, upload
 
@@ -175,13 +175,15 @@ def test_reviewer_document_reprocess_reevaluates(client, case):
 def test_evc_sac_shc_route_revert_analytics_and_ai_brief(client, make_user):
     institution = make_user(UserRole.INSTITUTION)
     reviewer = make_user(UserRole.REVIEWER)
+    admin = make_user(UserRole.ADMIN)
 
-    payload = {**NEW_APP, "workflow_route": "evc_sac_shc"}
     created = client.post(
-        "/api/applications", json=payload, headers=auth_headers(institution)
+        "/api/applications", json=NEW_APP, headers=auth_headers(institution)
     ).json()
     app_id = created["id"]
-    assert created["workflow_route"] == "evc_sac_shc"
+    assert created["workflow_route"] == "scrutiny_only"  # derived, not chosen by the applicant
+    override = {"route": "evc_sac_shc", "reason": "Full committee route for this test."}
+    assert post(client, admin, f"applications/{app_id}/route", override).status_code == 200
 
     client.post(f"/api/applications/{app_id}/submit", headers=auth_headers(institution))
     assert get(client, reviewer, f"applications/{app_id}")["status"] == "needs_review"
@@ -217,7 +219,15 @@ def test_evc_sac_shc_route_revert_analytics_and_ai_brief(client, make_user):
     )
     assert get(client, reviewer, f"applications/{app_id}")["status"] == "evc_review"
 
-    # Advance EVC -> SAC/SHC
+    # Advance EVC -> SAC/SHC, once the visit milestones are recorded
+    no_milestones = post(
+        client,
+        reviewer,
+        f"applications/{app_id}/stage",
+        {"action": "advance", "reason": "Too soon."},
+    )
+    assert no_milestones.status_code == 409
+    complete_milestones(client, reviewer, app_id)
     assert (
         post(
             client,
@@ -241,13 +251,15 @@ def test_evc_sac_shc_route_revert_analytics_and_ai_brief(client, make_user):
     )
     assert get(client, reviewer, f"applications/{app_id}")["status"] == "evc_review"
 
-    # Advance EVC -> SAC/SHC -> Ready for Decision -> Approve
+    # Advance EVC -> SAC/SHC -> Ready for Decision -> Approve (each stage opened a fresh round)
+    complete_milestones(client, reviewer, app_id)
     post(
         client,
         reviewer,
         f"applications/{app_id}/stage",
         {"action": "advance", "reason": "EVC lab photos re-verified."},
     )
+    complete_milestones(client, reviewer, app_id)
     post(
         client,
         reviewer,
