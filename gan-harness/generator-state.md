@@ -1,92 +1,56 @@
-# Generator State: Iteration 001
+# Generator State: Iteration 002
 
 ## What Was Built
 
-### Sprint 1 (route by rule): done
-- `backend/app/routing.py` and `backend/app/routing.yaml`: versioned, provisional routing entries
-  (`code`, `version`, `status`, `priority`, `applies_to` with `when` conditions and `states`, `route`,
-  `reason`, `norm_note`). Selection is the latest active version per code, then highest priority; no
-  match gives `scrutiny_only` with reason "No routing rule matched". The file validates itself on load
-  (norm_note required, unique code and version). `ROUTE_STAGES` moved here from `workflow/graph.py`.
-- Application types added (illustrative, labelled in the file header): `increase_in_intake`,
-  `new_programme`. `DOC-REQ-001` has a new version 2 that covers them (v1 untouched).
-- Migration `20261209_8d5e567dfdbf_application_routing_record.py`: `applications.routing` JSONB, nullable.
-- `ApplicationCreate` no longer has `workflow_route` (ignored if sent). Route is derived on create,
-  stored with rule code, version and reason, and audited as `route_assigned`.
-- `POST /api/routing/preview` (any user), `GET /api/routing/rules` (reviewer, admin),
-  `POST /api/applications/{id}/route` (admin only, reason of 5+ characters, only while the case is in
-  scrutiny, 409 otherwise or if unchanged; audited as `route_overridden` with previous and new route).
-- Frontend: route select removed from `NewApplication.tsx`; "Where this will go" panel
-  (`components/RoutePanel.tsx`) with stages, reason, rule, and a "Provisional routing" disclosure showing
-  the `norm_note`. Case file side panel "Approval route" with reason, provisional note, stage list, and
-  an admin "Change route" form. Pre-routing applications read "Route chosen by applicant (before
-  automatic routing)".
+Sprints 1 and 2 as in iteration 001 (routing by rule, queues, committee officer role, assignment), plus:
 
-### Sprint 2 (queues and assignment): done
-- `UserRole.COMMITTEE_OFFICER`; seed adds `committee@wasp.dev` ("EVC officer") and
-  `reviewer2@wasp.dev` ("AICTE reviewer, second"). Both idempotent. Seeded in the running DB already.
-- `backend/app/queues.py`: `STAGE_OWNER`, `owner_of()` (single source of truth; an inactive or
-  role-mismatched assignee reads as unassigned), `clear_stale_assignment()` (called from
-  `evaluate_rules`, `request_clarification`, `finalize`, `transition_stage`; writes
-  `assignment_cleared`; transient system statuses keep the assignment), committee visibility SQL
-  clause, waiting-since and due-date helpers.
-- Migration `20261209_eec50e46bc68_application_assignee.py`: `applications.assigned_to_id` nullable,
-  indexed, FK named explicitly (autogenerate left it unnamed, which would have broken the downgrade; the
-  upgrade/downgrade/upgrade cycle was run).
-- `GET /api/queues` (staff groups: assigned_to_me, unassigned, with_others, with_institution, decided;
-  institution groups: with_you, with_aicte, decided), `POST .../claim` (row-locked; 409 on a second
-  claim; the owning role or an admin), `POST .../assign` (reviewer, admin; assignee must be active and
-  hold the stage's role or be an admin, else 422), `POST .../unassign`, `GET /api/users?role=`.
-  Audited as `case_claimed`, `case_assigned`, `case_unassigned`.
-- Committee officer visibility in `load_application`, `list_applications`, analytics and
-  `alerts.visible()` (alerts: only audience `committee`, which no detector emits yet, so they see none).
-  `POST /stage` allows committee officers only from a committee stage (403 otherwise, 404 if invisible).
-  Every reviewer/admin-only endpoint still rejects them (403).
-- Institutions never receive the holder's name or id (`owner` has the role only), never see staffing
-  events in the audit trail, and get `due_at` only for their own clarification deadline.
-- `ApplicationSummary` gained `owner`; `routing` too (Sprint 1).
-- Frontend: `OwnerBadge`, `DueChip`, `QueueTabs` in `ui.tsx`; `pages/ApplicationsList.tsx` is now the work
-  queue ("Work queue" for staff, "My queue" for committee officers, "Applications" for institutions);
-  `components/CaseHolder.tsx` (Claim, Assign with a user select and optional note, Release) on queue rows
-  and in the case file's "Who has this case" panel; nav and role label for the new role; committee
-  officers get a "Committee stage" panel with only advance and revert, and read-only findings; dashboard
-  "Needs your action" lists the caller's own queue; audit labels for the new events.
+### Sprint 3 (EVC milestones): done
+- `backend/app/stages.yaml` + `backend/app/milestones.py`: versioned, provisional stage templates
+  (`evc_review`, `sac_shc_review`); inputs `schedule`, `occurred`, `report`, `recommendation`; deadlines
+  from settings (`WASP_EVC_SCHEDULE_DAYS`, `WASP_EVC_REPORT_DAYS`, `WASP_MILESTONE_NOTICE_DAYS`).
+  `ensure_stage_milestones()` is called from `evaluate_rules`, `request_clarification`, `finalize` and
+  `transition_stage` (non-interrupt nodes), after the main audit event. Entering a stage opens a new round,
+  leaving voids open milestones (`milestone_voided`), a case already in a stage with no rows is healed.
+- Migration `20261209_8bed7b9ce1de_case_milestones.py`: new table, named FKs and unique constraint,
+  server defaults; up/down/up and `alembic check` clean.
+- `api/milestones.py`: `GET /applications/{id}/milestones`, `POST .../milestones/{kind}` (JSON, or multipart
+  PDF for `report_uploaded`; 415/413 reuse the upload rules). Order enforced (409), reschedule until the visit
+  is done, report replaceable until the recommendation, validation 422.
+- Advance gate: `POST /stage` returns 409 listing missing milestones; the workflow node refuses too
+  (`stage_advance_blocked`). `WorkflowOut.missing_milestones` for the UI. No rows counts as everything missing.
+- `evc_report` document type: not on any checklist, excluded from rule evaluation, document snapshots and
+  counts, `processing_status=done` on creation, 404 for institutions on detail/content/pages, reprocess 409.
+- Recommendation is advisory: no code path changes status; a test runs all three values and a static test
+  checks only `workflow/graph.py` assigns APPROVED/REJECTED.
+- Institutions get done/pending, visit date and panel size only. Milestone events are internal (hidden
+  from the institution timeline).
+- Detectors `milestone_due` (audience `committee`, medium then high when overdue, escalates) and
+  `evc_visit_upcoming` (institution, low; stops when the visit is recorded or the day has passed; message has no names).
+- Frontend: `MilestonePanel` (committee stage panel with inline forms, reschedule, history), `VisitNotice` for
+  institutions, `RecommendationNote` "EVC recommendation (advisory)" in the decision panel, advance disabled with
+  reason, `milestones.ts`.
 
-## What Changed This Iteration
-- Everything above is new. The one existing test that picked a route at creation
-  (`test_evc_sac_shc_route_revert_analytics_and_ai_brief`) now uses the admin override, since an
-  applicant can no longer choose.
-- Bug found by the new concurrency test and fixed: under `FOR UPDATE` an eagerly joined `assigned_to`
-  can be stale after waiting on another transaction, so two simultaneous claims both succeeded. The lock
-  is now on the id alone followed by `db.refresh()`.
+### Fixes from feedback-001
+- Assignment is ownership: `require_case_actor` (409 naming the holder) on review, clarification, decision,
+  stage, evaluate and milestone recording. Unassigned cases: any role the endpoint allows. Admin always.
+  UI disables controls and explains.
+- `assigned_to` on `ApplicationSummary` (staff only). Committee analytics and dashboard tiles scoped to their queue.
+- Queue is stacked cards below 1024px, wider application column; 404 states (case, document, unknown route);
+  react-query no longer retries 4xx.
+- Copy: application type labels sentence case, audit trail uses status labels ("EVC stage"), clearer
+  assignment-cleared text, "For reviewers" pill no longer uses stamp violet.
+- Repeating an identical finding review returns 200 and writes no event.
 
-## Tests
-- Gates at the end of this iteration: pytest 122 passed, ruff clean, alembic check clean, npm run build ok,
-  rehearse --times 1 passed (6/6 planted issues caught).
-- New: `tests/test_routing.py` (selection, thresholds, state scope, fallback, latest version, priority,
-  file validation, applicant route ignored, preview equals stored route, override audited and gated,
-  403 for reviewer and institution, pre-routing null), `tests/test_queues.py` (ownership for every
-  status, committee officer matrix, institution isolation, queues per role, claim race with threads,
-  assign rules, unassign, assignment clearing, stale assignee, staff picker, alert scoping).
-
-## Known Issues and Not Done
-- Sprints 3 to 7 are not started: no EVC milestones, so a committee officer (and a reviewer) can advance
-  from EVC or SAC/SHC without recorded milestones. This is the spec's Sprint 3 gate; nothing is gated yet.
-- No notifications yet (Sprint 4), so assignment and routing events are audit-only.
-- Committee officers see no alerts until Sprint 3 adds the `committee` audience detectors.
-- The queue table scrolls horizontally on narrow screens rather than stacking (Sprint 5 covers mobile).
-- Browser rendering was not checked with Playwright by the generator; the TypeScript build passes.
-- Routing entries cannot be verified through any flow; they are always provisional (a could-have).
-- Admin cannot create users (could-have).
+## Known Issues / Not Done
+- Sprint 4 (notifications) not started; Sprints 5 to 7 not started. Committee alerts exist but nothing is delivered.
+- `preflight` not extended; `rehearse` has no committee story yet (Sprint 7).
+- The visit-upcoming alert stops after the visit day even if completion wasn't recorded (deliberate).
+- Gen-time screenshots in `gan-harness/screenshots/iter-002-*.png` (queue 375/768/1280, case pages, 404).
 
 ## Demo logins (password `wasp1234`)
 institution@wasp.dev, reviewer@wasp.dev, reviewer2@wasp.dev, committee@wasp.dev, admin@wasp.dev
-
-To see a committee-stage case: as admin, create an application as the institution, change its route to
-"Scrutiny and EVC" on the case file, submit, review and advance as reviewer, then sign in as
-committee@wasp.dev. Or create an "Increase in Intake" application, which routes to EVC by rule.
+The dev stack holds one case at the EVC stage with the visit scheduled (see docs/DEMO.md committee story).
 
 ## Dev Server
-- URL: http://localhost:5173 (API http://localhost:8000/api, docs http://localhost:8000/docs)
+- URL: http://127.0.0.1:5173 (API http://localhost:8000/api)
 - Status: running (docker compose)
-- Command: docker compose up

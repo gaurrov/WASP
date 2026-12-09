@@ -7,11 +7,19 @@ import {
   unassignCase,
   type ApplicationSummary,
 } from "../applications";
-import { canReview } from "../api";
+import { canReview, type User } from "../api";
 import { useAuth } from "../auth";
 import { Button, ErrorText, inputClass, ownerLabel } from "./ui";
 
 const STAFF_OWNERS = ["reviewer", "committee_officer"];
+
+/** Assignment is ownership. When someone else holds the case, the server refuses stage-owner
+ * actions from everyone but them and administrators; this is the matching explanation. */
+export function holderBlock(app: ApplicationSummary, user?: User | null): string | null {
+  const holder = app.assigned_to;
+  if (!user || !holder || holder.user_id === user.id || user.role === "admin") return null;
+  return `${holder.name} holds this case, so only they or an administrator can act on it. A reviewer can reassign it first.`;
+}
 
 /** Claim, assign and release for one case. Permissions are enforced by the server; this only
  * hides controls the signed-in role could not use. */

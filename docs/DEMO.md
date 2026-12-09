@@ -72,13 +72,26 @@ officer, who only ever sees cases at an EVC or SAC/SHC stage). Have `data/synthe
 
 | Window | Do | Say |
 |---|---|---|
-| Institution | **New application**. Switch the type between *Extension of Approval*, *Increase in Intake* and *New Programme* and watch **Where this will go**. | "The applicant doesn't choose the route. Rules decide it from the type and the intake, and the panel says which rule and why. It's marked provisional: nobody has checked that mapping against the handbook yet." |
+| Institution | **New application**. Switch the type between *Extension of approval*, *Increase in intake* and *New programme* and watch **Where this will go**. | "The applicant doesn't choose the route. Rules decide it from the type and the intake, and the panel says which rule and why. It's marked provisional: nobody has checked that mapping against the handbook yet." |
 | Admin | Open a case in scrutiny → **Approval route** → **Change route** with a reason. | "An administrator can override it, with a reason, until the case leaves scrutiny. It's in the audit trail." |
 | Reviewer | **Work queue**: Unassigned, then **Assign** a case to *AICTE reviewer, second*. | "Each stage belongs to a role. Scrutiny is the reviewer's, EVC is the committee's. A case is claimed or assigned, and the assignment clears itself when the case moves to a stage someone else owns." |
 | Committee officer | Sign in as `committee@wasp.dev` (use a case on the *Scrutiny and EVC* route, advanced to EVC). | "Same data, different queue. The committee officer sees only committee stages, can read the findings but can't review, clarify or decide." |
 
 Only an administrator changes a route, and the institution never sees who holds its case, only
 the role.
+
+### Optional: the committee story (~3 min)
+
+Seed a case at the EVC stage: create an *Increase in intake* application (it routes to EVC by rule), submit, review every finding, advance.
+
+| Window | Do | Say |
+|---|---|---|
+| Committee officer | Open the case, **Claim**. Try **Advance** (disabled, with the reason). Record **Visit scheduled**, **Visit completed**, upload a PDF report, then the **Recommendation**. | "The stage can't be passed with nothing recorded. Milestones go in order, and each one is in the audit trail with who recorded it." |
+| Institution | Open the case. | "The institution sees the visit date and the size of the panel. Not the report, not the recommendation." |
+| Reviewer | Open the case: **EVC recommendation (advisory)**. Advance, then decide. | "The recommendation is advice. Even 'does not support' decides nothing; a reviewer still approves or rejects." |
+| Admin | **Alerts**, run a scan with a date a fortnight ahead. | "A missed milestone raises an alert for the committee, which escalates if nothing happens." |
+
+If a case is held by someone, only they or an administrator can act on it; anyone else is told who holds it.
 
 ## 4. If something goes wrong
 

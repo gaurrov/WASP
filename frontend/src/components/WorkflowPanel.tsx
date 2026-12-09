@@ -5,15 +5,20 @@ import {
   decideApplication,
   fetchFindings,
   humanize,
+  lowerFirst,
   requestClarification,
   transitionStage,
   type ApplicationDetail,
+  type Owner,
   type Workflow,
   type WorkflowRoute,
   type WorkflowEvent,
 } from "../applications";
 import { useAuth } from "../auth";
-import { Button, Notice, Panel, Pill, formatDateTime, statusLabel, textareaClass } from "./ui";
+import { RECOMMENDATION_LABELS, STAGE_TITLES, type Recommendation } from "../milestones";
+import { holderBlock } from "./CaseHolder";
+import { RecommendationNote, useMilestones } from "./MilestonePanel";
+import { Button, Notice, Panel, Pill, formatDate, formatDateTime, isStatus, ownerLabel, statusLabel, textareaClass } from "./ui";
 
 const OPEN = ["fail", "needs_review", "unable_to_determine"];
 
@@ -121,7 +126,9 @@ function ReviewerActions({
   openFindingIds: string[];
   committeeOnly?: boolean;
 }) {
+  const { user } = useAuth();
   const invalidate = useInvalidateCase(app.id);
+  const { data: milestones } = useMilestones(app);
   const [mode, setMode] = useState<"advance" | "revert" | "clarify" | "approve" | "reject" | null>(null);
   const [text, setText] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -153,15 +160,21 @@ function ReviewerActions({
       ? `Complete ${statusLabel(app.status)} stage first.`
       : null;
 
-  const approveBlocked = scrutinyBlocked ?? multiStagePending;
-  const advanceBlocked = app.status === "needs_review" ? scrutinyBlocked : null;
+  const committeeStage = app.status === "evc_review" || app.status === "sac_shc_review";
+  const milestonesBlocked =
+    committeeStage && workflow.missing_milestones.length > 0
+      ? `Record these first: ${workflow.missing_milestones.join(", ")}.`
+      : null;
+  const heldBy = holderBlock(app, user);
+  const approveBlocked = heldBy ?? scrutinyBlocked ?? multiStagePending;
+  const advanceBlocked = heldBy ?? (app.status === "needs_review" ? scrutinyBlocked : milestonesBlocked);
 
   const choose = (m: typeof mode) => {
     setMode(mode === m ? null : m);
     setError(null);
   };
 
-  const confirmLabel = {
+  const confirmLabel: Record<NonNullable<typeof mode>, string> = {
     advance: workflow.next_stage ? `Advance to ${statusLabel(workflow.next_stage)}` : "Advance stage",
     revert: workflow.previous_stage ? `Revert to ${statusLabel(workflow.previous_stage)}` : "Revert stage",
     clarify: "Send request",
@@ -175,6 +188,8 @@ function ReviewerActions({
       actions={<Pill tone="info">{ROUTE_LABELS[app.workflow_route] ?? app.workflow_route}</Pill>}
     >
       <div className="space-y-4 px-5 py-4">
+        {heldBy && <p className="rounded-[var(--radius-control)] bg-review-soft px-3 py-2 text-sm text-review">{heldBy}</p>}
+        {app.status === "ready_for_decision" && <RecommendationNote milestones={milestones} />}
         <p className="text-sm text-muted">
           {openFindingIds.length === 0
             ? "Every check passed."
@@ -209,16 +224,16 @@ function ReviewerActions({
             </>
           )}
           {workflow.previous_stage && (
-            <Button onClick={() => choose("revert")} aria-pressed={mode === "revert"}>
+            <Button onClick={() => choose("revert")} disabled={heldBy !== null} aria-pressed={mode === "revert"}>
               Revert to {statusLabel(workflow.previous_stage)}…
             </Button>
           )}
           {!committeeOnly && (
             <>
-              <Button onClick={() => choose("clarify")} disabled={openFindingIds.length === 0} aria-pressed={mode === "clarify"}>
+              <Button onClick={() => choose("clarify")} disabled={openFindingIds.length === 0 || heldBy !== null} aria-pressed={mode === "clarify"}>
                 Request clarification…
               </Button>
-              <Button variant="danger" onClick={() => choose("reject")} aria-pressed={mode === "reject"}>
+              <Button variant="danger" onClick={() => choose("reject")} disabled={heldBy !== null} aria-pressed={mode === "reject"}>
                 Reject…
               </Button>
             </>
@@ -275,12 +290,27 @@ function ReviewerActions({
   );
 }
 
+/** A status as shown in the audit trail: the label the status pill uses, not "Evc review". */
+const stageText = (status: string | null) =>
+  isStatus(status) ? statusLabel(status) : humanize(String(status));
+
+const dateText = (iso?: string) => (iso ? formatDate(`${iso}T00:00:00`) : "an earlier date");
+
+function milestoneSummary(e: WorkflowEvent): string {
+  const label = String(e.payload.label ?? humanize(String(e.payload.kind))).toLowerCase();
+  const rec = e.payload.recorded as { value?: Recommendation; date?: string; filename?: string } | undefined;
+  if (rec?.value) return `a recommendation (advisory): ${RECOMMENDATION_LABELS[rec.value].toLowerCase()}`;
+  if (rec?.filename) return `the visit report (${rec.filename})`;
+  if (rec?.date) return `${label} for ${dateText(rec.date)}`;
+  return label;
+}
+
 const EVENT_LABELS: Record<string, (e: WorkflowEvent) => string> = {
   application_created: () => "Draft created",
   application_submitted: () => "Submitted for review",
   application_resubmitted: () => "Resubmitted after clarification",
   application_evaluated: (e) => {
-    const to = humanize(String(e.to_status)).toLowerCase();
+    const to = lowerFirst(stageText(e.to_status));
     if (e.payload.round === undefined) return `Compliance checks run; ${to}`; // pre-workflow events
     const rechecked = (e.payload.rechecked as string[]) ?? [];
     const carried = Number(e.payload.carried_over ?? 0);
@@ -293,9 +323,17 @@ const EVENT_LABELS: Record<string, (e: WorkflowEvent) => string> = {
     `${e.payload.outcome === "override" ? "Overrode" : "Confirmed"} a finding${e.payload.comment ? `: “${e.payload.comment}”` : ""}`,
   clarification_requested: (e) => `Asked for a clarification: “${e.payload.message}”`,
   stage_advanced: (e) =>
-    `Advanced to ${humanize(String(e.to_status))}${e.payload.reason ? `: “${e.payload.reason}”` : ""}`,
-  stage_reverted: (e) =>
-    `Reverted to ${humanize(String(e.to_status))}: “${e.payload.reason}”`,
+    `Advanced to ${stageText(e.to_status)}${e.payload.reason ? `: “${e.payload.reason}”` : ""}`,
+  stage_reverted: (e) => `Reverted to ${stageText(e.to_status)}: “${e.payload.reason}”`,
+  stage_advance_blocked: (e) =>
+    `Advance refused until these are recorded: ${((e.payload.missing as string[]) ?? []).join(", ")}`,
+  milestones_opened: (e) =>
+    `${STAGE_TITLES[String(e.payload.stage)] ?? "Committee stage"} milestones opened${Number(e.payload.round) > 1 ? ` (round ${e.payload.round})` : ""}`,
+  milestone_voided: (e) => `Milestone voided: ${humanize(String(e.payload.kind)).toLowerCase()}`,
+  milestone_completed: (e) => `Recorded ${milestoneSummary(e)}`,
+  milestone_rescheduled: (e) =>
+    `Rescheduled ${String(e.payload.label ?? "").toLowerCase()} from ${dateText((e.payload.previous as { date?: string })?.date)} to ${dateText((e.payload.recorded as { date?: string })?.date)}`,
+  milestone_report_replaced: () => "Replaced the visit report",
   alert_raised: (e) => `Alert raised: ${e.payload.title}`,
   alert_overdue: (e) => `Alert overdue: ${e.payload.title}`,
   alert_escalated: (e) => `Alert escalated: ${e.payload.title}`,
@@ -316,7 +354,7 @@ const EVENT_LABELS: Record<string, (e: WorkflowEvent) => string> = {
     `Assigned to ${e.payload.assignee}${e.payload.note ? `: “${e.payload.note}”` : ""}`,
   case_unassigned: (e) => `Released by ${e.payload.previous_assignee ?? "the previous holder"}`,
   assignment_cleared: (e) =>
-    `${e.payload.previous_assignee ?? "The holder"} no longer holds the case: it moved to ${humanize(String(e.payload.new_owner)).toLowerCase()}`,
+    `${e.payload.previous_assignee ?? "The holder"} no longer holds the case, which is now with the ${ownerLabel(e.payload.new_owner as Owner["role"]).toLowerCase()}`,
   application_decided: (e) => `${e.payload.decision === "approve" ? "Approved" : "Rejected"}: “${e.payload.reason}”`,
 };
 

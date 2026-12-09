@@ -14,6 +14,7 @@ os.environ["WASP_S3_BUCKET"] = "wasp-test"
 os.environ["WASP_CELERY_EAGER"] = "true"  # run document processing inline
 
 from collections.abc import Callable, Iterator  # noqa: E402
+from datetime import date, timedelta  # noqa: E402
 
 import pytest  # noqa: E402
 from alembic import command  # noqa: E402
@@ -29,6 +30,7 @@ from app.models.enums import UserRole  # noqa: E402
 from app.rules.engine import sync_rules  # noqa: E402
 from app.storage import ensure_bucket  # noqa: E402
 from app.workflow.runner import setup_checkpointer  # noqa: E402
+from tests.fixtures import report_pdf  # noqa: E402
 
 PASSWORD = "test-password"
 
@@ -106,3 +108,48 @@ def make_user(make_institution) -> Callable[..., User]:
 
 def auth_headers(user: User) -> dict[str, str]:
     return {"Authorization": f"Bearer {create_access_token(user)}"}
+
+
+def milestone_payload(kind: str, recommendation: str = "supports") -> dict:
+    """A valid body for each milestone kind in app/stages.yaml (the report is a file)."""
+    today = date.today()
+    return {
+        "visit_scheduled": {
+            "visit_date": (today + timedelta(days=3)).isoformat(),
+            "panel": ["A. Rao", "B. Iyer"],
+        },
+        "hearing_scheduled": {
+            "hearing_date": (today + timedelta(days=3)).isoformat(),
+            "panel": ["C. Nair"],
+        },
+        "visit_completed": {"visited_on": today.isoformat(), "notes": "Labs inspected."},
+        "hearing_held": {"held_on": today.isoformat()},
+        "recommendation": {
+            "value": recommendation,
+            "rationale": "The facilities match what the institution declared.",
+        },
+    }[kind]
+
+
+def record_milestone(client, user: User, app_id, kind: str, **kwargs):
+    """POST one milestone; `report_uploaded` sends a PDF, the rest send JSON."""
+    path = f"/api/applications/{app_id}/milestones/{kind}"
+    if kind == "report_uploaded":
+        files = {"file": ("report.pdf", kwargs.get("pdf") or report_pdf(), "application/pdf")}
+        return client.post(path, files=files, headers=auth_headers(user))
+    body = kwargs.get("body") or milestone_payload(kind, kwargs.get("recommendation", "supports"))
+    return client.post(path, json=body, headers=auth_headers(user))
+
+
+def complete_milestones(client, user: User, app_id, recommendation: str = "supports") -> dict:
+    """Record every remaining milestone of the case's committee stage, in order."""
+    while True:
+        res = client.get(f"/api/applications/{app_id}/milestones", headers=auth_headers(user))
+        assert res.status_code == 200, res.text
+        view = res.json()
+        if view["next_kind"] is None:
+            return view
+        done = record_milestone(
+            client, user, app_id, view["next_kind"], recommendation=recommendation
+        )
+        assert done.status_code == 201, done.text

@@ -26,7 +26,13 @@ from app.models.enums import (
     WorkflowRoute,
 )
 from app.monitoring.scan import OPEN as OPEN_ALERTS
-from app.queues import OwnerRole, committee_can_see, committee_visibility, owner_of
+from app.queues import (
+    COMMITTEE_STAGES,
+    OwnerRole,
+    committee_can_see,
+    committee_visibility,
+    owner_of,
+)
 from app.routing import derive_route
 from app.storage import get_s3
 from app.workflow.tasks import send_event
@@ -138,6 +144,14 @@ class OwnerOut(BaseModel):
     name: str | None = None
 
 
+class AssigneeOut(BaseModel):
+    """The person holding the case. Never sent to institutions."""
+
+    user_id: uuid.UUID
+    name: str
+    role: UserRole
+
+
 class ApplicationSummary(BaseModel):
     id: uuid.UUID
     institution_id: uuid.UUID
@@ -148,6 +162,8 @@ class ApplicationSummary(BaseModel):
     workflow_route: WorkflowRoute
     routing: RoutingOut | None
     owner: OwnerOut
+    # Set only when a person holds the case; null for the role pool (and always for institutions).
+    assigned_to: AssigneeOut | None = None
     status: ApplicationStatus
     submitted_at: datetime | None
     created_at: datetime
@@ -178,6 +194,23 @@ def load_application(db: Session, application_id: uuid.UUID, user: User) -> Appl
     return application
 
 
+def require_case_actor(application: Application, user: User) -> None:
+    """Assignment is ownership: while a person holds the case, only they (or an administrator)
+    may act on it as the stage owner. Anyone else is told who holds it and what to do instead.
+    An unassigned case can be acted on by any user the endpoint already allows.
+    """
+    holder = owner_of(application)
+    if holder.user_id is None or holder.user_id == user.id or user.role == UserRole.ADMIN:
+        return
+    raise HTTPException(
+        status_code=status.HTTP_409_CONFLICT,
+        detail=(
+            f"{holder.name} holds this case, so only they or an administrator can act on it. "
+            "A reviewer can reassign it first."
+        ),
+    )
+
+
 def is_compliance_update(
     db: Session, application: Application, replaces_id: uuid.UUID | None
 ) -> bool:
@@ -206,14 +239,14 @@ def require_editable(application: Application) -> None:
         )
 
 
-def current_documents(db: Session, application_id: uuid.UUID) -> list[Document]:
-    return list(
-        db.scalars(
-            select(Document)
-            .where(Document.application_id == application_id, Document.is_current)
-            .order_by(Document.created_at)
-        )
-    )
+def current_documents(
+    db: Session, application_id: uuid.UUID, viewer: User | None = None
+) -> list[Document]:
+    """Current files on the case. The committee's own report is never the institution's to see."""
+    query = select(Document).where(Document.application_id == application_id, Document.is_current)
+    if viewer is not None and viewer.role == UserRole.INSTITUTION:
+        query = query.where(Document.doc_type != DocumentType.EVC_REPORT)
+    return list(db.scalars(query.order_by(Document.created_at)))
 
 
 def to_summary(
@@ -221,13 +254,20 @@ def to_summary(
 ) -> dict:
     held = owner_of(application)
     # The owner's role is public; the person holding the case is not shown to institutions.
+    staff_view = viewer.role != UserRole.INSTITUTION
     owner = (
-        OwnerOut(role=held.role)
-        if viewer.role == UserRole.INSTITUTION
-        else OwnerOut(role=held.role, user_id=held.user_id, name=held.name)
+        OwnerOut(role=held.role, user_id=held.user_id, name=held.name)
+        if staff_view
+        else OwnerOut(role=held.role)
+    )
+    assignee = (
+        AssigneeOut(user_id=held.user_id, name=held.name or "", role=application.assigned_to.role)
+        if staff_view and held.user_id is not None and application.assigned_to is not None
+        else None
     )
     return {
         "owner": owner,
+        "assigned_to": assignee,
         "id": application.id,
         "institution_id": application.institution_id,
         "institution_name": institution_name,
@@ -244,7 +284,7 @@ def to_summary(
 
 
 def build_detail(db: Session, application: Application, viewer: User) -> ApplicationDetail:
-    docs = current_documents(db, application.id)
+    docs = current_documents(db, application.id, viewer)
     counts: dict[DocumentType, int] = {}
     for d in docs:
         counts[d.doc_type] = counts.get(d.doc_type, 0) + 1
@@ -281,7 +321,12 @@ def build_detail(db: Session, application: Application, viewer: User) -> Applica
 
     institution = db.get(Institution, application.institution_id)
     return ApplicationDetail(
-        **to_summary(application, institution.name, len(docs), viewer),
+        **to_summary(
+            application,
+            institution.name,
+            sum(d.doc_type != DocumentType.EVC_REPORT for d in docs),
+            viewer,
+        ),
         declared=DeclaredValues(**application.declared),
         documents=documents,
         checklist=checklist,
@@ -366,7 +411,11 @@ def create_application(body: ApplicationCreate, user: InstitutionUser, db: DB) -
 def list_applications(user: CurrentUser, db: DB) -> list[dict]:
     doc_count = (
         select(func.count(Document.id))
-        .where(Document.application_id == Application.id, Document.is_current)
+        .where(
+            Document.application_id == Application.id,
+            Document.is_current,
+            Document.doc_type != DocumentType.EVC_REPORT,
+        )
         .scalar_subquery()
     )
     query = (
@@ -420,7 +469,8 @@ def get_applications_analytics(
         .where(Application.status != ApplicationStatus.DRAFT)
     )
     if user.role == UserRole.COMMITTEE_OFFICER:
-        query = query.where(committee_visibility(user))
+        # Their numbers describe their own queue, not cases they handled earlier.
+        query = query.where(committee_visibility(user), Application.status.in_(COMMITTEE_STAGES))
     rows = list(db.execute(query))
     now = datetime.now(UTC)
     by_stage: dict[str, int] = {}

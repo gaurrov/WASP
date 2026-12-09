@@ -41,6 +41,7 @@ def reset() -> None:
     require_dev()
     with engine.begin() as conn:
         for statement in [
+            "DELETE FROM case_milestones",
             "DELETE FROM review_decisions",
             "DELETE FROM alerts",
             "DELETE FROM findings",

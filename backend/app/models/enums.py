@@ -35,6 +35,9 @@ class DocumentType(StrEnum):
     BUILDING_CERTIFICATE = "building_certificate"
     LAND_DOCUMENT = "land_document"
     LAB_INVENTORY = "lab_inventory"
+    # Written by the expert visit committee. Internal: never on a checklist, never shown to the
+    # institution.
+    EVC_REPORT = "evc_report"
     OTHER = "other"
     UNCLASSIFIED = "unclassified"
 
@@ -85,3 +88,17 @@ class AlertStatus(StrEnum):
     ESCALATED = "escalated"
     RESOLVED = "resolved"
     REOPENED = "reopened"
+
+
+class MilestoneStatus(StrEnum):
+    PENDING = "pending"
+    DONE = "done"
+    VOIDED = "voided"
+
+
+class Recommendation(StrEnum):
+    """An EVC or committee recommendation. Advisory: it never changes an application's status."""
+
+    SUPPORTS = "supports"
+    SUPPORTS_WITH_CONDITIONS = "supports_with_conditions"
+    DOES_NOT_SUPPORT = "does_not_support"

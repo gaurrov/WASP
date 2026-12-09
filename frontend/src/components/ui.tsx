@@ -217,6 +217,8 @@ export function StatusPill({ status }: { status: ApplicationStatus }) {
 
 export const statusLabel = (status: ApplicationStatus) => STATUS[status].label;
 
+export const isStatus = (value: string | null): value is ApplicationStatus => !!value && value in STATUS;
+
 export function Notice({
   tone,
   title,

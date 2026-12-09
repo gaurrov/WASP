@@ -68,6 +68,8 @@ def load_document(db: Session, document_id: uuid.UUID, user: User) -> Document:
     if document is None:
         raise HTTPException(status_code=404, detail="Document not found")
     load_application(db, document.application_id, user)  # enforces tenant/role visibility
+    if document.doc_type == DocumentType.EVC_REPORT and user.role == UserRole.INSTITUTION:
+        raise HTTPException(status_code=404, detail="Document not found")  # the committee's own
     return document
 
 
@@ -152,6 +154,8 @@ def reprocess_document(
     db: DB,
 ) -> dict[str, str]:
     document = load_document(db, document_id, user)
+    if document.doc_type == DocumentType.EVC_REPORT:
+        raise HTTPException(status_code=409, detail="A committee report has no fields to read")
     if document.processing_status == ProcessingStatus.PROCESSING:
         raise HTTPException(status_code=409, detail="Document is already being processed")
     document.processing_status = ProcessingStatus.PENDING

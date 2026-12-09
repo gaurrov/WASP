@@ -15,7 +15,7 @@ from app.models import (
     Finding,
     RegulatoryChunk,
 )
-from app.models.enums import FindingStatus, RuleStatus, Severity
+from app.models.enums import DocumentType, FindingStatus, RuleStatus, Severity
 from app.rag.search import hybrid_search
 from app.rules.context import EvalContext, Result
 from app.rules.evaluators import EVALUATORS
@@ -114,7 +114,11 @@ def evaluate(
     settings = get_settings()
     documents = list(
         db.scalars(
-            select(Document).where(Document.application_id == application.id, Document.is_current)
+            select(Document).where(
+                Document.application_id == application.id,
+                Document.is_current,
+                Document.doc_type != DocumentType.EVC_REPORT,  # the committee's, not evidence
+            )
         )
     )
     facts = list(

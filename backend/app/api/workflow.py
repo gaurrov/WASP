@@ -2,16 +2,17 @@ import uuid
 from datetime import datetime
 from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.agents import draft_clarification_notice, summarize_case_findings
-from app.api.applications import load_application
+from app.api.applications import load_application, require_case_actor
 from app.audit import record_event
 from app.auth import CurrentUser, require_roles
 from app.db import get_db
+from app.milestones import ensure_stage_milestones, missing_milestones
 from app.models import (
     Application,
     ComplianceRule,
@@ -69,6 +70,8 @@ class WorkflowOut(BaseModel):
     decision: dict[str, Any] | None
     unreviewed_findings: int
     confirmed_deficiencies: int
+    # Milestones to record before the case can leave its committee stage (staff only).
+    missing_milestones: list[str]
     events: list[EventOut]
 
 
@@ -141,6 +144,9 @@ def get_workflow(application_id: uuid.UUID, user: CurrentUser, db: DB) -> Workfl
         decision=application.decision,
         unreviewed_findings=unreviewed,
         confirmed_deficiencies=confirmed,
+        missing_milestones=(
+            [] if user.role == UserRole.INSTITUTION else missing_milestones(db, application)
+        ),
         events=[
             EventOut(
                 event_type=e.event_type,
@@ -156,16 +162,23 @@ def get_workflow(application_id: uuid.UUID, user: CurrentUser, db: DB) -> Workfl
 
 
 @router.post("/findings/{finding_id}/review", status_code=201)
-def review_finding(finding_id: uuid.UUID, body: ReviewIn, user: Staff, db: DB) -> dict[str, str]:
+def review_finding(
+    finding_id: uuid.UUID, body: ReviewIn, user: Staff, db: DB, response: Response
+) -> dict[str, str]:
     finding = db.get(Finding, finding_id)
     if finding is None or not finding.is_current:
         raise HTTPException(status_code=404, detail="Finding not found")
     application = load_application(db, finding.application_id, user)
     require_waiting_for_reviewer(application)
+    require_case_actor(application, user)
     if finding.status not in OPEN:
         raise HTTPException(status_code=409, detail="Only open findings need a review")
     if body.outcome == "override" and not (body.comment and len(body.comment.strip()) >= 5):
         raise HTTPException(status_code=422, detail="Overriding a finding requires a justification")
+    previous = latest_reviews(db, [finding.id]).get(finding.id)
+    if previous and previous.outcome.value == body.outcome and previous.comment == body.comment:
+        response.status_code = 200  # the same review again: nothing new to record or audit
+        return {"status": "unchanged"}
     db.add(
         ReviewDecision(
             finding_id=finding.id,
@@ -194,6 +207,7 @@ def request_clarification(
 ) -> dict[str, str]:
     application = load_application(db, application_id, user)
     require_waiting_for_reviewer(application)
+    require_case_actor(application, user)
     current = set(
         db.scalars(
             select(Finding.id).where(Finding.application_id == application.id, Finding.is_current)
@@ -228,10 +242,22 @@ def update_stage(
             status_code=403, detail="Committee officers can only act on a committee stage"
         )
     require_waiting_for_reviewer(application)
+    require_case_actor(application, user)
     prev_stage, next_stage = stage_neighbors(application)
     if body.action == "advance":
         if next_stage is None:
             raise HTTPException(status_code=409, detail="Application is already at the final stage")
+        if application.status in COMMITTEE_STAGES:
+            # A case that entered the stage before milestones existed gets its set now.
+            ensure_stage_milestones(db, application, actor_id=user.id)
+            db.commit()
+            if missing := missing_milestones(db, application):
+                raise HTTPException(
+                    status_code=409,
+                    detail=(
+                        "Record the remaining milestones before advancing: " + ", ".join(missing)
+                    ),
+                )
         if application.status == ApplicationStatus.NEEDS_REVIEW:
             unreviewed, confirmed = review_state(db, application)
             if unreviewed:
@@ -270,6 +296,7 @@ def update_stage(
 def decide(application_id: uuid.UUID, body: DecisionIn, user: Staff, db: DB) -> dict[str, str]:
     application = load_application(db, application_id, user)
     require_waiting_for_reviewer(application)
+    require_case_actor(application, user)
     if body.decision == "approve":
         if (
             application.workflow_route != WorkflowRoute.SCRUTINY_ONLY

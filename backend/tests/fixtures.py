@@ -56,3 +56,12 @@ def demo_documents(today: date) -> list[tuple[str, str, bytes]]:
     docs.append(("land_document.pdf", "land_document", synthetic.land_document()[0]))
     docs.append(("lab_inventory.pdf", "lab_inventory", synthetic.lab_inventory(rng)[0]))
     return docs
+
+
+def report_pdf() -> bytes:
+    """A one-page stand-in for an EVC visit report."""
+    doc = pymupdf.open()
+    doc.new_page(width=595, height=842).insert_text(
+        (60, 90), "TEST FIXTURE - visit report", fontsize=11
+    )
+    return doc.tobytes()

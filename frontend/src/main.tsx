@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { StrictMode, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { BrowserRouter, Navigate, Route, Routes } from "react-router";
+import { ApiError } from "./api";
 import { AuthProvider, useAuth } from "./auth";
 import "./index.css";
 import AlertsPage from "./pages/AlertsPage";
@@ -12,9 +13,15 @@ import HandbookPage from "./pages/HandbookPage";
 import DocumentViewer from "./pages/DocumentViewer";
 import Login from "./pages/Login";
 import NewApplication from "./pages/NewApplication";
+import NotFound from "./pages/NotFound";
 import RulesPage from "./pages/RulesPage";
 
-const queryClient = new QueryClient();
+// A 4xx answer is final (missing, forbidden, invalid): retrying it only makes people wait.
+const queryClient = new QueryClient({
+  defaultOptions: {
+    queries: { retry: (count, e) => !(e instanceof ApiError && e.status < 500) && count < 2 },
+  },
+});
 
 function RequireAuth({ children }: { children: ReactNode }) {
   const { user, isLoading } = useAuth();
@@ -37,7 +44,7 @@ createRoot(document.getElementById("root")!).render(
             <Route path="/rules" element={<RequireAuth><RulesPage /></RequireAuth>} />
             <Route path="/handbook" element={<RequireAuth><HandbookPage /></RequireAuth>} />
             <Route path="/alerts" element={<RequireAuth><AlertsPage /></RequireAuth>} />
-            <Route path="*" element={<Navigate to="/" replace />} />
+            <Route path="*" element={<RequireAuth><NotFound /></RequireAuth>} />
           </Routes>
         </BrowserRouter>
       </AuthProvider>

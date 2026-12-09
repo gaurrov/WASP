@@ -3,7 +3,7 @@
 ILLUSTRATIVE ONLY: these are placeholders for the demo. Replace them with the checklist from the
 applicable AICTE Approval Process Handbook (and cite the clause) when rules land in M3.
 
-The "Increase in Intake" and "New Programme" types are equally illustrative: they reuse the same
+The "Increase in intake" and "New programme" types are equally illustrative: they reuse the same
 document types so routing and queues can be shown for more than one kind of application. Which
 documents each type really needs is not taken from the APH, which is not loaded yet.
 """
@@ -54,7 +54,7 @@ APPLICATION_TYPES: dict[str, ApplicationType] = {
     for t in [
         ApplicationType(
             code="extension_of_approval",
-            label="Extension of Approval",
+            label="Extension of approval",
             checklist=(
                 ChecklistItem(DocumentType.FACULTY_LIST, "Faculty list (declaration)"),
                 ChecklistItem(
@@ -76,12 +76,12 @@ APPLICATION_TYPES: dict[str, ApplicationType] = {
         ),
         ApplicationType(
             code="increase_in_intake",
-            label="Increase in Intake",
+            label="Increase in intake",
             checklist=_core_checklist(),
         ),
         ApplicationType(
             code="new_programme",
-            label="New Programme",
+            label="New programme",
             checklist=_core_checklist(),
         ),
     ]

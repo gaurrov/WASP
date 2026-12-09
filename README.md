@@ -186,6 +186,7 @@ WASP/
 | `checklists.py` | Required documents per application type (**placeholder**, see limitations): extension of approval, increase in intake, new programme | `APPLICATION_TYPES` |
 | `routing.py` + `routing.yaml` | Derives the approval route from the application type, declared values and the institution's state. Versioned, provisional entries; no match falls back to `scrutiny_only`. Also owns the stage ladder of each route | `derive_route()`, `ROUTE_STAGES` |
 | `queues.py` | Who holds a case: the stage-to-owner map, `owner_of()`, assignment clearing, committee-officer visibility, queue timing | `owner_of()`, `committee_visibility()` |
+| `milestones.py` + `stages.yaml` | Committee stage templates (EVC: visit scheduled, visit completed, report uploaded, recommendation; SAC/SHC: hearing scheduled, hearing held, recommendation) and the one place milestones are opened or voided (`ensure_stage_milestones`). Entering a stage opens a new round; leaving early voids what was open. Templates are versioned and provisional, and a new stage needs no API change | `ensure_stage_milestones()`, `missing_milestones()` |
 | `seed.py` | Idempotent bootstrap: bucket, demo users, rules sync, checkpoint tables | `python -m app.seed` |
 | `synthetic.py` | Deterministic synthetic document set with ground truth and planted issues (scans use seeded noise, so OCR results are reproducible) | `python -m app.synthetic` |
 
@@ -208,6 +209,7 @@ not visible is a **404** (not 403) so existence isn't leaked.
 | `workflow.py` | case status and audit timeline, finding review, clarification request, stage advance/revert, approve/reject |
 | `routing.py` | route preview, routing rules list, admin route override |
 | `queues.py` | role-specific queues, claim / assign / unassign, staff picker |
+| `milestones.py` | committee milestones: list, and record the next one in order (JSON, or a PDF for the visit report) |
 
 #### `models/` — persistence (SQLAlchemy 2, Alembic migrations in `backend/alembic/`)
 
@@ -431,6 +433,8 @@ All under `/api`; interactive docs at http://localhost:8000/docs. **I** = instit
 | POST | `/applications/{id}/decision` | R, A | Approve or reject (approval blocked while findings are unreviewed or confirmed, or committee stages on the route are incomplete) |
 | POST | `/applications/{id}/stage` | R, C, A | Advance to the next committee stage on the route (EVC, SAC/SHC) or revert one stage; reason required |
 | GET | `/applications/{id}/ai-brief` | R, A | Advisory summary of open findings and a draft clarification notice (local LLM if enabled, else built from the findings) |
+| GET | `/applications/{id}/milestones` | any | Committee milestones. Staff see everything recorded; institutions only done or pending, plus the visit date and panel size |
+| POST | `/applications/{id}/milestones/{kind}` | R, C, A | Record a milestone, in order (409 otherwise). `report_uploaded` is a multipart PDF stored as an internal `evc_report` document (404 for institutions). Recommendations are advisory and never change the status |
 | GET | `/applications/analytics` | R, C, A | Submitted applications by stage and route, pending ones by age, counts by state |
 | GET/POST | `/regulatory/sources` | R, A / A | List / upload a handbook edition |
 | POST | `/regulatory/sources/{id}/reingest` | A | Re-index |
@@ -485,6 +489,9 @@ provides dev defaults.
 | `WASP_CLARIFICATION_RESPONSE_DAYS` | `15` | Institution's response deadline |
 | `WASP_REVIEW_SLA_DAYS` | `7` | Reviewer's target time to act; also the due date on staff queue rows |
 | `WASP_ESCALATE_AFTER_DAYS` | `7` | Overdue this long → escalated |
+| `WASP_EVC_SCHEDULE_DAYS` | `10` | A committee stage's visit or hearing is to be scheduled within this many days of entering it |
+| `WASP_EVC_REPORT_DAYS` | `7` | The visit report is due this many days after the visit |
+| `WASP_MILESTONE_NOTICE_DAYS` | `2` | The committee is alerted this many days before a milestone falls due |
 | `OMP_THREAD_LIMIT` | `1` (compose) | One Tesseract thread per worker process |
 | `WASP_STORAGE_BACKEND` / `WASP_LOCAL_STORAGE_DIR` | `s3` / `./data/documents` | `local` stores documents in a directory instead of S3 (running without Docker) |
 | `WASP_LLM_ENABLED` / `WASP_LLM_MODEL_ID` / `WASP_LLM_MAX_NEW_TOKENS` | `false` / empty / `220` | Optional local LLM for the reviewer brief; needs `torch` and `transformers`, which the image doesn't include |

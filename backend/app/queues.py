@@ -20,10 +20,27 @@ from app.models.enums import ApplicationStatus, UserRole
 COMMITTEE_STAGES = frozenset({ApplicationStatus.EVC_REVIEW, ApplicationStatus.SAC_SHC_REVIEW})
 DECIDED = frozenset({ApplicationStatus.APPROVED, ApplicationStatus.REJECTED})
 # A committee officer keeps access to cases they have acted on, after the case moves on.
-HANDLED_EVENTS = ("stage_advanced", "stage_reverted", "milestone_completed")
-# Staffing chatter that an institution has no business seeing in its audit timeline.
+HANDLED_EVENTS = (
+    "stage_advanced",
+    "stage_reverted",
+    "milestone_completed",
+    "milestone_rescheduled",
+)
+# Staffing and committee chatter that an institution has no business seeing in its audit
+# timeline. Milestone events carry the committee's notes, report and recommendation.
 INTERNAL_EVENTS = frozenset(
-    {"case_assigned", "case_claimed", "case_unassigned", "assignment_cleared"}
+    {
+        "case_assigned",
+        "case_claimed",
+        "case_unassigned",
+        "assignment_cleared",
+        "milestones_opened",
+        "milestone_completed",
+        "milestone_rescheduled",
+        "milestone_report_replaced",
+        "milestone_voided",
+        "stage_advance_blocked",
+    }
 )
 
 

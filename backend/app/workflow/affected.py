@@ -9,14 +9,22 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.models import Application, ComplianceRule, Document, ExtractedFact, Finding
+from app.models.enums import DocumentType
 
 
 def document_snapshot(db: Session, application: Application) -> dict[str, str]:
-    """{document id: doc type} for the current documents; compared between evaluations."""
+    """{document id: doc type} for the current documents; compared between evaluations.
+
+    The committee's visit report is not evidence for any rule, so adding it never re-runs checks.
+    """
     return {
         str(d.id): d.doc_type.value
         for d in db.scalars(
-            select(Document).where(Document.application_id == application.id, Document.is_current)
+            select(Document).where(
+                Document.application_id == application.id,
+                Document.is_current,
+                Document.doc_type != DocumentType.EVC_REPORT,
+            )
         )
     }
 

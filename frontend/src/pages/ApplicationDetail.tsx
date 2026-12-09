@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Circle, CircleCheck, CircleDashed, FileText } from "lucide-react";
 import { useState, type ChangeEvent, type ReactNode } from "react";
 import { Link, useParams } from "react-router";
+import { ApiError } from "../api";
 import {
   EDITABLE,
   deleteDocument,
@@ -20,9 +21,11 @@ import AlertCard from "../components/AlertCard";
 import FindingsPanel from "../components/FindingsPanel";
 import Layout from "../components/Layout";
 import { CaseHolderControls } from "../components/CaseHolder";
+import MilestonePanel, { VisitNotice } from "../components/MilestonePanel";
 import { RouteSummary } from "../components/RoutePanel";
 import {
   Button,
+  EmptyState,
   ErrorText,
   FileButton,
   PageHeader,
@@ -30,6 +33,7 @@ import {
   OwnerBadge,
   Pill,
   StatusPill,
+  buttonClass,
   caseRef,
   formatDate,
 } from "../components/ui";
@@ -45,6 +49,8 @@ export default function ApplicationDetail() {
   const { data: app, isLoading, error: loadError } = useQuery({
     queryKey: ["application", id],
     queryFn: () => fetchApplication(id),
+    // A missing or hidden case answers 404 straight away; retrying it only keeps people waiting.
+    retry: (count, e) => !(e instanceof ApiError && e.status < 500) && count < 2,
     // Poll while documents are being read or checks are running.
     refetchInterval: (q) => {
       const a = q.state.data;
@@ -107,11 +113,34 @@ export default function ApplicationDetail() {
     onError: (e) => setError(e.message),
   });
 
-  if (isLoading) return <Layout>Loading application…</Layout>;
+  if (isLoading) {
+    return (
+      <Layout>
+        <p className="text-muted" role="status">
+          Loading application…
+        </p>
+      </Layout>
+    );
+  }
+  if (loadError instanceof ApiError && loadError.status === 404) {
+    return (
+      <Layout>
+        <EmptyState
+          title="We can't find that application"
+          body="It may have been removed, or it isn't one you have access to. Check the link, or go back to your list."
+          action={
+            <Link to="/applications" className={buttonClass("primary")}>
+              Back to {user?.role === "institution" ? "applications" : "the queue"}
+            </Link>
+          }
+        />
+      </Layout>
+    );
+  }
   if (loadError || !app) {
     return (
       <Layout>
-        <ErrorText>{loadError?.message ?? "This application doesn't exist or isn't visible to you."}</ErrorText>
+        <ErrorText>{loadError?.message ?? "This application could not be loaded."}</ErrorText>
       </Layout>
     );
   }
@@ -187,6 +216,8 @@ export default function ApplicationDetail() {
       <div className="grid items-start gap-8 lg:grid-cols-[minmax(0,1fr)_19rem]">
         <div className="min-w-0 space-y-8">
           <CaseNotice app={app} workflow={workflow} />
+          {isInstitution && <VisitNotice app={app} />}
+          {!isInstitution && app.status !== "draft" && <MilestonePanel app={app} workflow={workflow} />}
 
           {appAlerts && appAlerts.length > 0 && (
             <Panel title="Open alerts">

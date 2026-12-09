@@ -13,6 +13,7 @@ import {
   type Workflow,
 } from "../applications";
 import { useAuth } from "../auth";
+import { holderBlock } from "./CaseHolder";
 import { Button, Panel, Pill, formatValue, inputClass, type Tone } from "./ui";
 import { useInvalidateCase } from "./WorkflowPanel";
 
@@ -31,7 +32,8 @@ export default function FindingsPanel({ app, workflow }: { app: ApplicationDetai
   const queryClient = useQueryClient();
   const isStaff = user?.role === "reviewer" || user?.role === "admin";
   const evaluating = app.status === "submitted" || app.status === "processing";
-  const canReview = isStaff && workflow?.waiting_for === "reviewer";
+  const blocked = isStaff ? holderBlock(app, user) : null;
+  const canReview = isStaff && workflow?.waiting_for === "reviewer" && !blocked;
 
   const { data: findings } = useQuery({
     // A new evaluation round or status change means new findings.
@@ -81,6 +83,10 @@ export default function FindingsPanel({ app, workflow }: { app: ApplicationDetai
           {workflow.total_rules} rules affected by the changed documents ({workflow.rechecked.join(", ")}). The
           others are carried over unchanged.
         </p>
+      )}
+
+      {blocked && isStaff && workflow?.waiting_for === "reviewer" && (
+        <p className="border-b bg-review-soft px-5 py-2.5 text-sm text-review">{blocked}</p>
       )}
 
       {evaluating && (!findings || findings.length === 0) ? (

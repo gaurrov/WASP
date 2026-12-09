@@ -9,7 +9,7 @@ from app.db import SessionLocal
 from app.models import Application, User, WorkflowEvent
 from app.models.enums import ApplicationStatus, UserRole
 from app.queues import OwnerRole, owner_of, stage_owner
-from tests.conftest import auth_headers
+from tests.conftest import auth_headers, complete_milestones
 from tests.test_applications import NEW_APP
 from tests.test_workflow import get, post
 
@@ -186,6 +186,8 @@ def test_committee_officer_advances_only_from_a_committee_stage(client, world):
     # The scrutiny case is invisible, so this is a 404, never a way to leave scrutiny.
     assert advance(client, c, world["scrutiny"]).status_code == 404
     assert status_of(client, world["admin"], world["scrutiny"]) == "needs_review"
+    assert advance(client, c, evc).status_code == 409  # the visit hasn't been recorded yet
+    complete_milestones(client, c, evc)
     assert advance(client, c, evc).status_code == 202
     assert status_of(client, world["admin"], evc) == "ready_for_decision"
     # They handled it, so they can still read it, but it is no longer theirs to move.
@@ -400,6 +402,7 @@ def test_assignment_is_cleared_when_the_case_changes_owner(client, world):
     assert detail["owner"] == {"role": "committee_officer", "user_id": None, "name": None}
     # The committee officer claims, then the case goes forward to the final decision stage.
     assert claim(client, committee, app_id).status_code == 200
+    complete_milestones(client, committee, app_id)
     assert advance(client, committee, app_id).status_code == 202
     detail = get(client, reviewer, f"applications/{app_id}")
     assert detail["status"] == "ready_for_decision" and detail["owner"]["user_id"] is None
@@ -451,3 +454,124 @@ def test_committee_officer_gets_scoped_analytics_and_no_review_alerts(client, wo
     assert analytics["total_submitted"] == 1 and analytics["by_stage"] == {"evc_review": 1}
     assert get(client, world["committee"], "alerts") == []
     assert get(client, world["committee"], "alerts/summary")["open"] == 0
+
+
+# --- Assignment is ownership --------------------------------------------------------------
+
+
+def first_open_finding(client, user, app_id):
+    findings = get(client, user, f"applications/{app_id}/findings")
+    return next(
+        f for f in findings if f["status"] in {"fail", "needs_review", "unable_to_determine"}
+    )
+
+
+def test_a_held_case_can_only_be_worked_by_its_holder_or_an_admin(client, world):
+    scrutiny, reviewer, reviewer2 = world["scrutiny"], world["reviewer"], world["reviewer2"]
+    assert assign(client, reviewer, scrutiny, reviewer2).status_code == 200
+    finding = first_open_finding(client, reviewer, scrutiny)
+    review = {"outcome": "confirm", "comment": None}
+    ask = {"message": "Please send the papers.", "finding_ids": [finding["id"]]}
+    approve = {"decision": "approve", "reason": "Everything is fine."}
+
+    # The non-holder is told who holds it, for every stage-owner action.
+    blocked = [
+        post(client, reviewer, f"findings/{finding['id']}/review", review),
+        post(client, reviewer, f"applications/{scrutiny}/clarification", ask),
+        advance(client, reviewer, scrutiny),
+        post(client, reviewer, f"applications/{scrutiny}/decision", approve),
+        post(client, reviewer, f"applications/{scrutiny}/evaluate"),
+    ]
+    assert [r.status_code for r in blocked] == [409] * 5
+    assert all(world_name in r.json()["detail"] for r in blocked for world_name in ("holds",))
+    assert get(client, reviewer, f"applications/{scrutiny}/findings")  # reading is still fine
+    assert status_of(client, reviewer, scrutiny) == "needs_review"
+
+    # The holder and an admin can act.
+    assert post(client, reviewer2, f"findings/{finding['id']}/review", review).status_code == 201
+    assert (
+        post(client, world["admin"], f"findings/{finding['id']}/review", review).status_code == 200
+    )
+    # Releasing the case (any reviewer can) hands the work back to the pool.
+    assert post(client, reviewer, f"applications/{scrutiny}/unassign").status_code == 200
+    again = {"outcome": "override", "comment": "Verified offline."}
+    assert post(client, reviewer, f"findings/{finding['id']}/review", again).status_code == 201
+
+
+def test_an_unassigned_case_can_be_worked_by_any_reviewer(client, world):
+    scrutiny, finding = world["scrutiny"], None
+    finding = first_open_finding(client, world["reviewer"], scrutiny)
+    review = {"outcome": "override", "comment": "Verified offline."}
+    assert (
+        post(client, world["reviewer2"], f"findings/{finding['id']}/review", review).status_code
+        == 201
+    )
+
+
+def test_a_committee_case_held_by_the_officer_is_not_the_reviewers_to_advance(client, world):
+    evc = world["evc"]
+    assert claim(client, world["committee"], evc).status_code == 200
+    res = advance(client, world["reviewer"], evc)
+    assert res.status_code == 409 and "holds this case" in res.json()["detail"]
+    back = {"action": "revert", "reason": "Not mine to revert."}
+    assert post(client, world["reviewer"], f"applications/{evc}/stage", back).status_code == 409
+    assert post(client, world["admin"], f"applications/{evc}/stage", back).status_code == 202
+
+
+def test_repeating_the_same_review_records_and_audits_it_once(client, world):
+    scrutiny, reviewer = world["scrutiny"], world["reviewer"]
+    finding = first_open_finding(client, reviewer, scrutiny)
+    review = {"outcome": "confirm", "comment": None}
+    assert post(client, reviewer, f"findings/{finding['id']}/review", review).status_code == 201
+    assert post(client, reviewer, f"findings/{finding['id']}/review", review).status_code == 200
+    reviewed = [
+        e
+        for e in event_rows(scrutiny, "finding_reviewed")
+        if e.payload["finding_id"] == finding["id"]
+    ]
+    assert len(reviewed) == 1
+    changed = {"outcome": "override", "comment": "Checked the original certificate."}
+    assert post(client, reviewer, f"findings/{finding['id']}/review", changed).status_code == 201
+
+
+# --- The summary says who holds the case --------------------------------------------------
+
+
+def test_summary_carries_assigned_to_for_staff_only(client, world):
+    scrutiny, reviewer = world["scrutiny"], world["reviewer"]
+    assert get(client, reviewer, f"applications/{scrutiny}")["assigned_to"] is None
+    assert claim(client, reviewer, scrutiny).status_code == 200
+    expected = {"user_id": str(reviewer.id), "name": "Test User", "role": "reviewer"}
+    assert get(client, reviewer, f"applications/{scrutiny}")["assigned_to"] == expected
+    assert find(get(client, world["admin"], "queues"), scrutiny)["assigned_to"] == expected
+    assert (
+        next(a for a in get(client, reviewer, "applications") if a["id"] == scrutiny)["assigned_to"]
+        == expected
+    )
+    # Institutions never learn who it is, only the role that holds it.
+    assert get(client, world["inst"], f"applications/{scrutiny}")["assigned_to"] is None
+    assert find(get(client, world["inst"], "queues"), scrutiny)["assigned_to"] is None
+    # A holder who no longer fits reads as unassigned.
+    with SessionLocal() as db:
+        db.get(User, reviewer.id).is_active = False
+        db.commit()
+    assert get(client, world["admin"], f"applications/{scrutiny}")["assigned_to"] is None
+
+
+def test_committee_dashboard_numbers_describe_the_committee_queue_only(client, world):
+    c, evc = world["committee"], world["evc"]
+    complete_milestones(client, c, evc)
+    assert advance(client, c, evc).status_code == 202
+    # They handled the case, so they can still open it, but it is no longer in their queue,
+    # and their analytics no longer count it as a pending case.
+    assert status_of(client, c, evc) == "ready_for_decision"
+    analytics = get(client, c, "applications/analytics")
+    assert analytics["total_submitted"] == 0 and analytics["pending_count"] == 0
+    assert analytics["by_stage"] == {} and analytics["by_region"] == []
+
+
+def test_application_type_labels_use_sentence_case():
+    from app.checklists import APPLICATION_TYPES
+
+    for t in APPLICATION_TYPES.values():
+        assert t.label == t.label[0].upper() + t.label[1:].lower(), t.label

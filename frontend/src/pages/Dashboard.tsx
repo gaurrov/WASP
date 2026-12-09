@@ -24,6 +24,12 @@ import {
   formatDate,
 } from "../components/ui";
 
+// A committee officer's numbers describe their own queue, not cases they handled earlier.
+const COMMITTEE_STAGES_TILES: { label: string; statuses: ApplicationStatus[] }[] = [
+  { label: "At the expert visit stage", statuses: ["evc_review"] },
+  { label: "At the hearing stage", statuses: ["sac_shc_review"] },
+];
+
 const STAGES: { label: string; statuses: ApplicationStatus[] }[] = [
   { label: "Scrutiny review", statuses: ["needs_review", "submitted", "processing"] },
   { label: "EVC / SAC-SHC", statuses: ["evc_review", "sac_shc_review"] },
@@ -37,7 +43,7 @@ export const NEXT_STEP: Record<ApplicationStatus, string> = {
   draft: "Upload documents and submit",
   submitted: "Being checked",
   processing: "Being checked",
-  needs_review: "Under Scrutiny review",
+  needs_review: "Under scrutiny review",
   evc_review: "With Expert Visit Committee (EVC)",
   sac_shc_review: "With Standing Appellate / Hearing Committee (SAC/SHC)",
   ready_for_decision: "Awaiting final decision",
@@ -59,6 +65,7 @@ export default function Dashboard() {
   const { data: analytics } = useQuery({ queryKey: ["analytics"], queryFn: fetchAnalytics, enabled: isStaff });
   if (!user) return null;
 
+  const tiles = user.role === "committee_officer" ? COMMITTEE_STAGES_TILES : STAGES;
   const draftRules = rules.filter((r) => !r.internal && r.status !== "approved").length;
   // Staff see the cases in their own queue that nobody else holds; institutions see everything.
   const mine = (a: ApplicationSummary) =>
@@ -88,8 +95,12 @@ export default function Dashboard() {
       />
 
       {isStaff && (
-        <dl className="mb-8 grid grid-cols-2 overflow-hidden rounded-[var(--radius-panel)] border bg-sheet sm:grid-cols-5">
-          {STAGES.map((s, i) => (
+        <dl
+          className={`mb-8 grid grid-cols-2 overflow-hidden rounded-[var(--radius-panel)] border bg-sheet ${
+            tiles.length === 2 ? "sm:grid-cols-2" : "sm:grid-cols-5"
+          }`}
+        >
+          {tiles.map((s, i) => (
             <div
               key={s.label}
               className={`px-5 py-4 ${i > 0 ? "border-t sm:border-t-0 sm:border-l" : ""}`}
@@ -107,7 +118,11 @@ export default function Dashboard() {
         <div className="mb-8 grid gap-8 lg:grid-cols-2">
           <Panel
             title="Pending applications by age"
-            actions={<span className="text-xs text-muted">{analytics.pending_count} pending total</span>}
+            actions={
+              <span className="text-xs text-muted">
+                {analytics.pending_count} pending{user.role === "committee_officer" ? " in your queue" : " total"}
+              </span>
+            }
           >
             <div className="space-y-3 px-5 py-4">
               {analytics.ageing_buckets.map((b) => {

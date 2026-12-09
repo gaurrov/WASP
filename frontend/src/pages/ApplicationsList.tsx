@@ -16,6 +16,7 @@ import {
   buttonClass,
   caseRef,
   formatAge,
+  ownerLabel,
 } from "../components/ui";
 import { NEXT_STEP } from "./Dashboard";
 
@@ -99,7 +100,65 @@ const th = "px-5 py-3 font-normal";
 function StaffTable({ group, meId }: { group: QueueGroup; meId?: string }) {
   const showActions = group.key !== "decided";
   return (
-    <div className="overflow-x-auto rounded-[var(--radius-panel)] border bg-sheet">
+    <>
+      <StaffCards group={group} meId={meId} showActions={showActions} />
+      <div className="hidden min-w-0 overflow-x-auto rounded-[var(--radius-panel)] border bg-sheet lg:block">
+        <StaffTableBody group={group} meId={meId} showActions={showActions} />
+      </div>
+    </>
+  );
+}
+
+/** Below the desktop breakpoint each case is a ruled card instead of a table row. */
+function StaffCards({ group, meId, showActions }: { group: QueueGroup; meId?: string; showActions: boolean }) {
+  return (
+    <ul className="min-w-0 divide-y overflow-hidden rounded-[var(--radius-panel)] border bg-sheet lg:hidden">
+      {group.items.map((a) => (
+        <li key={a.id} className="space-y-3 px-4 py-4">
+          <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-1">
+            <Link to={`/applications/${a.id}`} className="min-w-0 font-bold hover:underline">
+              {a.institution_name}
+            </Link>
+            <StatusPill status={a.status} />
+          </div>
+          <p className="text-sm">
+            {a.application_type_label} {a.academic_year}
+            <span className="mt-0.5 block break-all text-muted">{caseRef(a)}</span>
+          </p>
+          <dl className="grid grid-cols-2 gap-x-4 gap-y-2 text-sm">
+            <div>
+              <dt className="text-muted">Route</dt>
+              <dd>{ROUTE_LABELS[a.workflow_route]}</dd>
+            </div>
+            <div>
+              <dt className="text-muted">Held by</dt>
+              <dd>
+                <OwnerBadge owner={a.owner} meId={meId} />
+              </dd>
+            </div>
+            <div>
+              <dt className="text-muted">Waiting</dt>
+              <dd>{formatAge(a.waiting_since)}</dd>
+            </div>
+            {showActions && (
+              <div>
+                <dt className="text-muted">Due</dt>
+                <dd>
+                  <DueChip due={a.due_at} />
+                </dd>
+              </div>
+            )}
+          </dl>
+          {showActions && <CaseHolderControls app={a} />}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function StaffTableBody({ group, meId, showActions }: { group: QueueGroup; meId?: string; showActions: boolean }) {
+  return (
+    <>
       <table className="w-full text-left">
         <thead className="border-b text-sm text-muted">
           <tr>
@@ -121,7 +180,7 @@ function StaffTable({ group, meId }: { group: QueueGroup; meId?: string }) {
           ))}
         </tbody>
       </table>
-    </div>
+    </>
   );
 }
 
@@ -133,9 +192,9 @@ function StaffRow({ a, meId, showActions }: { a: QueueItem; meId?: string; showA
           {a.institution_name}
         </Link>
       </td>
-      <td className="px-5 py-3.5">
+      <td className="min-w-48 px-5 py-3.5">
         {a.application_type_label} {a.academic_year}
-        <span className="block text-sm text-muted">{caseRef(a)}</span>
+        <span className="block text-sm whitespace-nowrap text-muted">{caseRef(a)}</span>
       </td>
       <td className="px-5 py-3.5 text-sm">{ROUTE_LABELS[a.workflow_route]}</td>
       <td className="px-5 py-3.5">
@@ -157,7 +216,26 @@ function StaffRow({ a, meId, showActions }: { a: QueueItem; meId?: string; showA
 
 function InstitutionTable({ group }: { group: QueueGroup }) {
   return (
-    <div className="overflow-x-auto rounded-[var(--radius-panel)] border bg-sheet">
+    <>
+      <ul className="min-w-0 divide-y overflow-hidden rounded-[var(--radius-panel)] border bg-sheet lg:hidden">
+        {group.items.map((a) => (
+          <li key={a.id} className="space-y-2 px-4 py-4">
+            <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-1">
+              <Link to={`/applications/${a.id}`} className="min-w-0 font-bold hover:underline">
+                {a.application_type_label} {a.academic_year}
+              </Link>
+              <StatusPill status={a.status} />
+            </div>
+            <p className="text-sm break-all text-muted">{caseRef(a)}</p>
+            <p className="text-sm">
+              <span className="text-muted">With </span>
+              {ownerLabel(a.owner.role).toLowerCase()}. {NEXT_STEP[a.status]}
+            </p>
+            {a.status === "clarification_requested" && <DueChip due={a.due_at} />}
+          </li>
+        ))}
+      </ul>
+      <div className="hidden min-w-0 overflow-x-auto rounded-[var(--radius-panel)] border bg-sheet lg:block">
       <table className="w-full text-left">
         <thead className="border-b text-sm text-muted">
           <tr>
@@ -192,6 +270,7 @@ function InstitutionTable({ group }: { group: QueueGroup }) {
           ))}
         </tbody>
       </table>
-    </div>
+      </div>
+    </>
   );
 }

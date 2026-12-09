@@ -111,6 +111,13 @@ export interface Owner {
   name: string | null;
 }
 
+/** The person holding the case. Staff only, and only when someone does. */
+export interface Assignee {
+  user_id: string;
+  name: string;
+  role: "reviewer" | "committee_officer" | "admin";
+}
+
 export interface ApplicationSummary {
   id: string;
   institution_id: string;
@@ -122,6 +129,7 @@ export interface ApplicationSummary {
   /** Null for applications created before automatic routing. */
   routing: RoutingInfo | null;
   owner: Owner;
+  assigned_to: Assignee | null;
   status: ApplicationStatus;
   submitted_at: string | null;
   created_at: string;
@@ -277,6 +285,9 @@ export async function fetchPageImage(documentId: string, page: number): Promise<
 }
 
 export const humanize = (s: string) => s.replaceAll("_", " ").replace(/^./, (c) => c.toUpperCase());
+
+/** Sentence-case text for an enum value, keeping acronyms (EVC, SAC/SHC) intact. */
+export const lowerFirst = (s: string) => (/^[A-Z]{2}/.test(s) ? s : s.replace(/^./, (c) => c.toLowerCase()));
 
 /** Opens a document in a new tab. Fetches with the bearer token, since a plain link can't. */
 export async function openDocument(documentId: string): Promise<void> {
@@ -444,6 +455,8 @@ export interface Workflow {
   decision: { decision: "approve" | "reject"; reason: string; decided_at: string } | null;
   unreviewed_findings: number;
   confirmed_deficiencies: number;
+  /** Milestones still to record before the committee stage can be advanced (staff only). */
+  missing_milestones: string[];
   events: WorkflowEvent[];
 }
 
@@ -479,8 +492,14 @@ export type AlertStatus =
 
 export interface Alert {
   id: string;
-  alert_type: "certificate_expiry" | "clarification_response" | "review_sla" | string;
-  audience: "institution" | "reviewer";
+  alert_type:
+    | "certificate_expiry"
+    | "clarification_response"
+    | "review_sla"
+    | "milestone_due"
+    | "evc_visit_upcoming"
+    | string;
+  audience: "institution" | "reviewer" | "committee";
   severity: Severity;
   status: AlertStatus;
   title: string;

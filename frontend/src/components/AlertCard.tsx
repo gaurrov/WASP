@@ -93,7 +93,8 @@ export default function AlertCard({ alert, variant = "card" }: { alert: Alert; v
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            {alert.audience === "reviewer" && <Pill tone="stamp">For reviewers</Pill>}
+            {alert.audience === "reviewer" && <Pill tone="neutral">For reviewers</Pill>}
+            {alert.audience === "committee" && <Pill tone="neutral">For the committee</Pill>}
             <Pill tone={status.tone}>{status.label}</Pill>
           </div>
         </div>

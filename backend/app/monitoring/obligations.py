@@ -14,8 +14,9 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
+from app.milestones import day_end, stage_milestones, template_for
 from app.models import Application, Document, ExtractedFact, WorkflowEvent
-from app.models.enums import ApplicationStatus, Severity
+from app.models.enums import ApplicationStatus, MilestoneStatus, Severity
 
 # Applications whose obligations are monitored: under review, waiting, or approved.
 MONITORED = {
@@ -43,7 +44,7 @@ class Obligation:
     institution_id: uuid.UUID
     application_id: uuid.UUID
     alert_type: str
-    audience: str  # "institution" | "reviewer"
+    audience: str  # "institution" | "reviewer" | "committee"
     severity: Severity
     title: str
     message: str
@@ -174,7 +175,98 @@ def review_sla(db: Session, app: Application, now: datetime) -> list[Obligation]
     ]
 
 
-DETECTORS = [certificate_expiry, clarification_response, review_sla]
+def milestone_due(db: Session, app: Application, now: datetime) -> list[Obligation]:
+    """A committee milestone with a deadline, from shortly before it falls due until it is done.
+
+    Aimed at the committee (and staff). Overdue ones are high severity and escalate through the
+    usual alert lifecycle. A milestone that was voided or completed stops being an obligation,
+    which is how its alert resolves.
+    """
+    template = template_for(app.status.value)
+    if template is None:
+        return []
+    notice = timedelta(days=get_settings().milestone_notice_days)
+    obligations = []
+    for m in stage_milestones(db, app.id, app.status.value):
+        definition = template.get(m.kind)
+        if m.status != MilestoneStatus.PENDING or m.due_at is None or definition is None:
+            continue
+        if now < m.due_at - notice:
+            continue
+        overdue = now > m.due_at
+        obligations.append(
+            Obligation(
+                dedup_key=f"milestone:{app.id}:{m.stage}:{m.kind}:{m.round}",
+                institution_id=app.institution_id,
+                application_id=app.id,
+                alert_type="milestone_due",
+                audience="committee",
+                severity=Severity.HIGH if overdue else Severity.MEDIUM,
+                title=(
+                    f"{definition.label} overdue since {m.due_at:%d %b %Y}"
+                    if overdue
+                    else f"{definition.label} due by {m.due_at:%d %b %Y}"
+                ),
+                message="This committee stage can't move on until the milestone is recorded.",
+                due_at=m.due_at,
+                details={"milestone_id": str(m.id), "kind": m.kind, "stage": m.stage},
+            )
+        )
+    return obligations
+
+
+def evc_visit_upcoming(db: Session, app: Application, now: datetime) -> list[Obligation]:
+    """Tells the institution an expert visit is scheduled, from the moment it is booked until the
+    day has passed or the visit is recorded as done. Says when and how many people, nothing else."""
+    if app.status != ApplicationStatus.EVC_REVIEW:
+        return []
+    rows = stage_milestones(db, app.id, app.status.value)
+    template = template_for(app.status.value)
+    if template is None:
+        return []
+    scheduled = next(
+        (
+            m
+            for m in rows
+            if (d := template.get(m.kind)) and d.input == "schedule" and m.status == "done"
+        ),
+        None,
+    )
+    if scheduled is None:
+        return []
+    held = any(
+        (d := template.get(m.kind)) and d.input == "occurred" and m.status == "done" for m in rows
+    )
+    visit_day = date.fromisoformat(scheduled.data["date"])
+    if held or now.date() > visit_day:
+        return []
+    panel = len(scheduled.data.get("panel", []))
+    return [
+        Obligation(
+            dedup_key=f"visit:{app.id}:{scheduled.stage}:{scheduled.round}",
+            institution_id=app.institution_id,
+            application_id=app.id,
+            alert_type="evc_visit_upcoming",
+            audience="institution",
+            severity=Severity.LOW,
+            title=f"Expert visit on {visit_day:%d %b %Y}",
+            message=(
+                f"A panel of {panel} will visit your institution on {visit_day:%d %b %Y}. "
+                "Keep the original documents and the facilities ready to show."
+            ),
+            due_at=day_end(visit_day),
+            details={"visit_date": visit_day.isoformat(), "panel_size": panel},
+        )
+    ]
+
+
+DETECTORS = [
+    certificate_expiry,
+    clarification_response,
+    review_sla,
+    milestone_due,
+    evc_visit_upcoming,
+]
 
 
 def obligations_for(db: Session, app: Application, now: datetime) -> list[Obligation]:

@@ -36,6 +36,9 @@ class Settings(BaseSettings):
     clarification_response_days: int = 15  # institution must respond within this
     review_sla_days: int = 7  # reviewer should act within this
     escalate_after_days: int = 7  # overdue this long → escalated
+    evc_schedule_days: int = 10  # a committee stage's visit/hearing is scheduled within this
+    evc_report_days: int = 7  # the visit report is due this long after the visit
+    milestone_notice_days: int = 2  # alert the committee this many days before a milestone is due
 
     # Local ONNX embedding model (fastembed, no GPU/torch). Dimension must match the model.
     embedding_model: str = "BAAI/bge-small-en-v1.5"

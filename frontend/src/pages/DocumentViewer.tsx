@@ -1,7 +1,8 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ExternalLink, RotateCcw } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { useParams, useSearchParams } from "react-router";
+import { Link, useParams, useSearchParams } from "react-router";
+import { ApiError } from "../api";
 import {
   fetchDocument,
   fetchPageImage,
@@ -14,7 +15,7 @@ import {
 } from "../applications";
 import { useAuth } from "../auth";
 import Layout from "../components/Layout";
-import { Button, ErrorText, Notice, PageHeader, Panel, Pill, formatValue } from "../components/ui";
+import { Button, EmptyState, ErrorText, Notice, PageHeader, Panel, Pill, buttonClass, formatValue } from "../components/ui";
 
 export default function DocumentViewer() {
   const { id = "" } = useParams();
@@ -35,6 +36,21 @@ export default function DocumentViewer() {
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["document", id] }),
   });
 
+  if (error instanceof ApiError && error.status === 404) {
+    return (
+      <Layout>
+        <EmptyState
+          title="We can't find that document"
+          body="It may have been replaced by a newer version, or it isn't one you have access to."
+          action={
+            <Link to="/applications" className={buttonClass("primary")}>
+              Back to the list
+            </Link>
+          }
+        />
+      </Layout>
+    );
+  }
   if (error) {
     return (
       <Layout>

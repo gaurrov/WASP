@@ -18,7 +18,7 @@ from app.audit import record_event
 from app.auth import CurrentUser, require_roles
 from app.db import get_db
 from app.models import Application, Document, Institution, User
-from app.models.enums import ApplicationStatus, UserRole
+from app.models.enums import ApplicationStatus, DocumentType, UserRole
 from app.queues import (
     COMMITTEE_STAGES,
     DECIDED,
@@ -117,7 +117,11 @@ def get_queues(user: CurrentUser, db: DB) -> QueuesOut:
     doc_count = dict(
         db.execute(
             select(Document.application_id, func.count())
-            .where(Document.application_id.in_([a.id for a in apps]), Document.is_current)
+            .where(
+                Document.application_id.in_([a.id for a in apps]),
+                Document.is_current,
+                Document.doc_type != DocumentType.EVC_REPORT,
+            )
             .group_by(Document.application_id)
         ).all()
     )
@@ -274,7 +278,9 @@ def summary_for(db: Session, application: Application, user: User) -> dict:
     institution = db.get(Institution, application.institution_id)
     count = db.scalar(
         select(func.count(Document.id)).where(
-            Document.application_id == application.id, Document.is_current
+            Document.application_id == application.id,
+            Document.is_current,
+            Document.doc_type != DocumentType.EVC_REPORT,
         )
     )
     return to_summary(application, institution.name, count, user)

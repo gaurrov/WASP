@@ -5,7 +5,7 @@ import pytest
 
 from app import synthetic
 from app.models.enums import UserRole
-from tests.conftest import auth_headers
+from tests.conftest import auth_headers, complete_milestones
 from tests.fixtures import demo_documents
 from tests.test_applications import NEW_APP, upload
 
@@ -219,7 +219,15 @@ def test_evc_sac_shc_route_revert_analytics_and_ai_brief(client, make_user):
     )
     assert get(client, reviewer, f"applications/{app_id}")["status"] == "evc_review"
 
-    # Advance EVC -> SAC/SHC
+    # Advance EVC -> SAC/SHC, once the visit milestones are recorded
+    no_milestones = post(
+        client,
+        reviewer,
+        f"applications/{app_id}/stage",
+        {"action": "advance", "reason": "Too soon."},
+    )
+    assert no_milestones.status_code == 409
+    complete_milestones(client, reviewer, app_id)
     assert (
         post(
             client,
@@ -243,13 +251,15 @@ def test_evc_sac_shc_route_revert_analytics_and_ai_brief(client, make_user):
     )
     assert get(client, reviewer, f"applications/{app_id}")["status"] == "evc_review"
 
-    # Advance EVC -> SAC/SHC -> Ready for Decision -> Approve
+    # Advance EVC -> SAC/SHC -> Ready for Decision -> Approve (each stage opened a fresh round)
+    complete_milestones(client, reviewer, app_id)
     post(
         client,
         reviewer,
         f"applications/{app_id}/stage",
         {"action": "advance", "reason": "EVC lab photos re-verified."},
     )
+    complete_milestones(client, reviewer, app_id)
     post(
         client,
         reviewer,

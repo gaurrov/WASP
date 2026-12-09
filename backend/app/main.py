@@ -8,6 +8,7 @@ from app.api import (
     documents,
     findings,
     health,
+    milestones,
     queues,
     regulatory,
     routing,
@@ -35,3 +36,4 @@ app.include_router(workflow.router, prefix="/api")
 app.include_router(alerts.router, prefix="/api")
 app.include_router(routing.router, prefix="/api")
 app.include_router(queues.router, prefix="/api")
+app.include_router(milestones.router, prefix="/api")
