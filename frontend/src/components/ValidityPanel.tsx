@@ -43,7 +43,7 @@ export default function ValidityPanel({ applicationId }: { applicationId: string
                 <p className="mt-1 text-sm">{v.note}</p>
                 <Link
                   to={`/documents/${v.document_id}${v.fact_id ? `?fact=${v.fact_id}` : ""}`}
-                  className="mt-1 inline-block text-sm font-bold text-stamp underline-offset-2 hover:underline"
+                  className="mt-1 inline-block text-sm font-bold text-link underline underline-offset-2 hover:text-ink-hover"
                 >
                   {v.fact_id ? "See the date in the document" : "Open the document"}
                 </Link>

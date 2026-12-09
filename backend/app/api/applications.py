@@ -34,6 +34,7 @@ from app.queues import (
     committee_visibility,
     owner_of,
 )
+from app.regions import in_state
 from app.routing import derive_route
 from app.storage import get_s3
 from app.workflow.tasks import send_event
@@ -423,7 +424,7 @@ def create_application(body: ApplicationCreate, user: InstitutionUser, db: DB) -
 
 
 @router.get("/applications", response_model=list[ApplicationSummary])
-def list_applications(user: CurrentUser, db: DB) -> list[dict]:
+def list_applications(user: CurrentUser, db: DB, state: str | None = None) -> list[dict]:
     doc_count = (
         select(func.count(Document.id))
         .where(
@@ -444,6 +445,8 @@ def list_applications(user: CurrentUser, db: DB) -> list[dict]:
         query = query.where(Application.status != ApplicationStatus.DRAFT)
     elif user.role == UserRole.COMMITTEE_OFFICER:
         query = query.where(committee_visibility(user))
+    if state and user.role != UserRole.INSTITUTION:
+        query = query.where(in_state(state))
     return [to_summary(a, name, n, user) for a, name, n in db.execute(query)]
 
 
@@ -476,6 +479,7 @@ def get_applications_analytics(
         Depends(require_roles(UserRole.REVIEWER, UserRole.COMMITTEE_OFFICER, UserRole.ADMIN)),
     ],
     db: DB,
+    state: str | None = None,
 ) -> AnalyticsOut:
     """Submitted applications by stage and route, pending ones by age, and counts by state."""
     query = (
@@ -486,6 +490,8 @@ def get_applications_analytics(
     if user.role == UserRole.COMMITTEE_OFFICER:
         # Their numbers describe their own queue, not cases they handled earlier.
         query = query.where(committee_visibility(user), Application.status.in_(COMMITTEE_STAGES))
+    if state:
+        query = query.where(in_state(state))
     rows = list(db.execute(query))
     now = datetime.now(UTC)
     by_stage: dict[str, int] = {}

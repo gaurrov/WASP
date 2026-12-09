@@ -141,7 +141,7 @@ def test_milestones_must_be_recorded_in_order(client, world):
 
 def test_inputs_are_validated(client, world, monkeypatch):
     app_id, reviewer = case_at(client, world), world["reviewer"]
-    day = (TODAY + timedelta(days=2)).date().isoformat()
+    day = date.today().isoformat()
 
     def post_json(kind, body):
         return record_milestone(client, reviewer, app_id, kind, body=body)
@@ -185,8 +185,8 @@ def test_inputs_are_validated(client, world, monkeypatch):
 
 def test_rescheduling_is_allowed_until_the_visit_is_recorded_and_keeps_the_old_date(client, world):
     app_id, reviewer = case_at(client, world), world["reviewer"]
-    first = milestone_payload("visit_scheduled")
-    later = {**first, "visit_date": (TODAY + timedelta(days=9)).date().isoformat()}
+    first = {**milestone_payload("visit_scheduled"), "visit_date": str(date.today() + timedelta(9))}
+    later = {**first, "visit_date": date.today().isoformat()}  # brought forward to today
     record_milestone(client, reviewer, app_id, "visit_scheduled", body=first)
     res = record_milestone(client, reviewer, app_id, "visit_scheduled", body=later)
     assert res.status_code == 201
@@ -203,7 +203,9 @@ def test_deadlines_follow_the_steps(client, world):
     app_id, reviewer = case_at(client, world), world["reviewer"]
     record_milestone(client, reviewer, app_id, "visit_scheduled")
     visit_completed = current(client, reviewer, app_id)[1]
-    assert visit_completed["due_at"].startswith((TODAY + timedelta(days=4)).date().isoformat())
+    assert visit_completed["due_at"].startswith(
+        (TODAY + timedelta(days=1)).date().isoformat()
+    )  # end of visit day
     record_milestone(client, reviewer, app_id, "visit_completed")
     report = current(client, reviewer, app_id)[2]
     assert report["due_at"] is not None  # the report is due a set number of days after the visit
@@ -595,6 +597,40 @@ def test_a_visit_cannot_be_scheduled_in_the_past(client, world):
     assert again.status_code == 422
     # No milestone row changed.
     assert current(client, world["committee"], app_id)[0]["data"]["date"] == today["visit_date"]
+
+
+def test_a_visit_cannot_be_recorded_as_done_before_the_day_it_was_booked_for(client, world):
+    app_id, committee = case_at(client, world), world["committee"]
+    booked = date.today() + timedelta(days=5)
+    body = {"visit_date": booked.isoformat(), "panel": ["A. Rao"]}
+    assert (
+        record_milestone(client, committee, app_id, "visit_scheduled", body=body).status_code == 201
+    )
+    # Today is before the booked day: the record would contradict the schedule.
+    early = record_milestone(client, committee, app_id, "visit_completed")
+    assert early.status_code == 422
+    assert (
+        "reschedule" in early.json()["detail"]
+        and booked.strftime("%d %b %Y") in early.json()["detail"]
+    )
+    assert current(client, committee, app_id)[1]["status"] == "pending"  # nothing was recorded
+    assert event_rows(app_id, "milestone_completed")[-1].payload["kind"] == "visit_scheduled"
+    # Booking it for today makes the same record truthful.
+    today = {"visit_date": date.today().isoformat(), "panel": ["A. Rao"]}
+    assert (
+        record_milestone(client, committee, app_id, "visit_scheduled", body=today).status_code
+        == 201
+    )
+    assert record_milestone(client, committee, app_id, "visit_completed").status_code == 201
+    # And a hearing is held to the same rule.
+    sac = case_at(client, world, "new_programme")
+    complete_milestones(client, committee, sac)
+    assert advance(client, world["reviewer"], sac).status_code == 202
+    later = {"hearing_date": booked.isoformat(), "panel": ["C. Nair"]}
+    assert (
+        record_milestone(client, committee, sac, "hearing_scheduled", body=later).status_code == 201
+    )
+    assert record_milestone(client, committee, sac, "hearing_held").status_code == 422
 
 
 def alert_types(app_id, audience=None):

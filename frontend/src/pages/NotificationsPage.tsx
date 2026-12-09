@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link } from "react-router";
-import { useState } from "react";
+import { Link, useSearchParams } from "react-router";
 import {
+  attemptDelivery,
   fetchNotifications,
   fetchOutbox,
   markAllRead,
@@ -31,7 +31,9 @@ import {
 export default function NotificationsPage() {
   const { user } = useAuth();
   const isAdmin = user?.role === "admin";
-  const [tab, setTab] = useState<"messages" | "delivery">("messages");
+  // The tab lives in the URL (?tab=delivery) so it can be linked to and survives a reload.
+  const [params, setParams] = useSearchParams();
+  const tab = params.get("tab") === "delivery" ? "delivery" : "messages";
   const outbox = useQuery({ queryKey: ["outbox"], queryFn: fetchOutbox, enabled: isAdmin, refetchInterval: 10_000 });
   const problems = (outbox.data?.counts.failed ?? 0) + (outbox.data?.counts.dead ?? 0);
 
@@ -45,7 +47,7 @@ export default function NotificationsPage() {
         <QueueTabs
           label="Notification views"
           active={tab}
-          onChange={(k) => setTab(k as "messages" | "delivery")}
+          onChange={(k) => setParams(k === "delivery" ? { tab: "delivery" } : {}, { replace: true })}
           tabs={[
             { key: "messages", label: "Messages" },
             { key: "delivery", label: "Delivery", count: problems },
@@ -124,7 +126,7 @@ function Message({ n, onOpen }: { n: AppNotification; onOpen: () => void }) {
         <p className="mt-0.5 text-sm whitespace-pre-line text-muted">{n.body}</p>
         <div className="mt-2 flex flex-wrap gap-4 text-sm">
           {n.link && (
-            <Link to={n.link} onClick={onOpen} className="font-bold text-stamp underline-offset-2 hover:underline">
+            <Link to={n.link} onClick={onOpen} className="font-bold text-link underline underline-offset-2 hover:text-ink-hover">
               Open the case
             </Link>
           )}
@@ -154,6 +156,7 @@ function DeliveryTab() {
   const { data, isLoading, error } = useQuery({ queryKey: ["outbox"], queryFn: fetchOutbox, refetchInterval: 5_000 });
   const refresh = () => queryClient.invalidateQueries({ queryKey: ["outbox"] });
   const retry = useMutation({ mutationFn: (id: string) => retryDelivery(id), onSuccess: refresh });
+  const tryNow = useMutation({ mutationFn: (id: string) => attemptDelivery(id), onSuccess: refresh });
   const outage = useMutation({ mutationFn: (broken: boolean) => setMailboxOutage(broken), onSuccess: refresh });
 
   if (isLoading) {
@@ -220,23 +223,36 @@ function DeliveryTab() {
                     <Pill tone={STATUS_TONE[d.status]}>{d.status === "dead" ? "Gave up" : "Retrying"}</Pill>
                   </p>
                   <p className="text-[13px] text-muted">
-                    To {d.recipient}, {d.attempts} of {data.max_attempts} attempts
+                    To {d.recipient}, {d.attempts} of {data.max_attempts} attempts used
                     {d.next_attempt_at && d.status === "failed" ? `, next try ${formatDateTime(d.next_attempt_at)}` : ""}
                   </p>
                   {d.last_error && (
                     <p className="mt-1 text-sm text-fail">Last error: {d.last_error}</p>
                   )}
                 </div>
-                <Button size="sm" disabled={retry.isPending} onClick={() => retry.mutate(d.id)}>
-                  Retry now
-                </Button>
+                <div className="flex flex-wrap gap-2">
+                  {data.can_simulate_outage && d.status === "failed" && (
+                    <Button size="sm" disabled={tryNow.isPending} onClick={() => tryNow.mutate(d.id)}>
+                      Try now (dev)
+                    </Button>
+                  )}
+                  <Button size="sm" disabled={retry.isPending} onClick={() => retry.mutate(d.id)}>
+                    Retry now
+                  </Button>
+                </div>
               </li>
             ))}
           </ul>
         )}
-        {retry.error && (
+        {data.can_simulate_outage && data.problems.some((d) => d.status === "failed") && (
+          <p className="border-t px-5 py-3 text-[13px] text-muted">
+            In dev, "Try now" makes one attempt straight away instead of waiting for the next retry. It counts as
+            an attempt, so {data.max_attempts} tries on a broken mailbox end in "Gave up".
+          </p>
+        )}
+        {(retry.error ?? tryNow.error) && (
           <div className="border-t px-5 py-3">
-            <ErrorText>{retry.error.message}</ErrorText>
+            <ErrorText>{(retry.error ?? tryNow.error)?.message}</ErrorText>
           </div>
         )}
       </Panel>

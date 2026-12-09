@@ -18,6 +18,8 @@
   --color-rule-strong: #c2c9d4;
   --color-muted: #5b6577;
   --color-faint: #8a93a3;
+  /* Ordinary navigation links: navy, underlined. Never the stamp violet. */
+  --color-link: #1d4577;
 
   --color-stamp: #4338a0;
   --color-stamp-soft: #ecebf8;

@@ -16,7 +16,7 @@ os.environ["WASP_CELERY_EAGER"] = "true"  # run document processing inline
 os.environ["WASP_NOTIFY_DELIVER_ON_COMMIT"] = "false"
 
 from collections.abc import Callable, Iterator  # noqa: E402
-from datetime import date, timedelta  # noqa: E402
+from datetime import date  # noqa: E402
 
 import pytest  # noqa: E402
 from alembic import command  # noqa: E402
@@ -29,6 +29,7 @@ from app.db import SessionLocal, engine  # noqa: E402
 from app.main import app  # noqa: E402
 from app.models import Base, Institution, User  # noqa: E402
 from app.models.enums import UserRole  # noqa: E402
+from app.ratelimit import MemoryStore, set_store  # noqa: E402
 from app.rules.engine import sync_rules  # noqa: E402
 from app.storage import ensure_bucket  # noqa: E402
 from app.workflow.runner import setup_checkpointer  # noqa: E402
@@ -60,6 +61,14 @@ def clean_tables() -> Iterator[None]:
     )
     with engine.begin() as conn:
         conn.execute(text(f"TRUNCATE {tables} CASCADE"))
+
+
+@pytest.fixture(autouse=True)
+def rate_limit_store() -> Iterator[MemoryStore]:
+    """Each test counts public requests in its own memory, never in the shared Redis."""
+    store = MemoryStore()
+    set_store(store)
+    yield store
 
 
 @pytest.fixture
@@ -117,11 +126,11 @@ def milestone_payload(kind: str, recommendation: str = "supports") -> dict:
     today = date.today()
     return {
         "visit_scheduled": {
-            "visit_date": (today + timedelta(days=3)).isoformat(),
+            "visit_date": today.isoformat(),
             "panel": ["A. Rao", "B. Iyer"],
         },
         "hearing_scheduled": {
-            "hearing_date": (today + timedelta(days=3)).isoformat(),
+            "hearing_date": today.isoformat(),
             "panel": ["C. Nair"],
         },
         "visit_completed": {"visited_on": today.isoformat(), "notes": "Labs inspected."},

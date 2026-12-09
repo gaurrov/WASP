@@ -241,7 +241,7 @@ function MilestoneDetail({ m }: { m: Milestone }) {
       {m.input === "occurred" && d.date && <p>On {formatDate(`${d.date}T00:00:00`)}</p>}
       {m.input === "report" && d.document_id && (
         <p>
-          <Link to={`/documents/${d.document_id}`} className="font-bold text-stamp underline-offset-2 hover:underline">
+          <Link to={`/documents/${d.document_id}`} className="font-bold text-link underline underline-offset-2 hover:text-ink-hover">
             {d.filename}
           </Link>
         </p>

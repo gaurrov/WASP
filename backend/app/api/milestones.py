@@ -229,10 +229,24 @@ def parse_schedule(definition: MilestoneDef, payload: dict[str, Any]) -> dict[st
     return {"date": day.isoformat(), "panel": names, "notes": _text(payload, "notes", MAX_NOTES)}
 
 
-def parse_occurred(definition: MilestoneDef, payload: dict[str, Any]) -> dict[str, Any]:
+def parse_occurred(
+    definition: MilestoneDef,
+    payload: dict[str, Any],
+    scheduled: tuple[str, date] | None = None,
+) -> dict[str, Any]:
+    """A visit or hearing that took place: not in the future, and not before the day it was booked
+    for (the record must not contradict the schedule; move the booking first if it changed)."""
     day = _date(payload, definition.date_field or "date")
     if day > datetime.now(UTC).date():
         raise HTTPException(status_code=422, detail="This can't be recorded for a future date")
+    if scheduled is not None and day < scheduled[1]:
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                f"{scheduled[0]} is booked for {scheduled[1]:%d %b %Y}, so it can't be recorded "
+                f"as done on {day:%d %b %Y}. If the date changed, reschedule it first."
+            ),
+        )
     return {"date": day.isoformat(), "notes": _text(payload, "notes", MAX_NOTES)}
 
 
@@ -351,7 +365,7 @@ def _recorded(
         case "schedule":
             data = parse_schedule(definition, payload)
         case "occurred":
-            data = parse_occurred(definition, payload)
+            data = parse_occurred(definition, payload, _booked(rows, template, row))
         case "recommendation":
             data = parse_recommendation(payload)
         case _:  # report
@@ -394,6 +408,20 @@ def _recorded(
         db, application, user, definition.label, str(row.id) + now.isoformat(), replacing
     )
     return row
+
+
+def _booked(
+    rows: list[CaseMilestone], template: StageTemplate, row: CaseMilestone
+) -> tuple[str, date] | None:
+    """The label and date of the booking this milestone happens on (its `on_date_of` schedule)."""
+    definition = template.get(row.kind)
+    if definition is None or definition.due is None or not definition.due.on_date_of:
+        return None
+    booking = next((r for r in rows if r.kind == definition.due.on_date_of), None)
+    booked = template.get(definition.due.on_date_of)
+    if booking is None or booked is None or booking.status != MilestoneStatus.DONE:
+        return None
+    return booked.label, date.fromisoformat(booking.data["date"])
 
 
 def _set_dependent_due_dates(

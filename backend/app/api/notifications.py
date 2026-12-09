@@ -16,7 +16,7 @@ from app.db import get_db
 from app.models import Notification, NotificationDelivery, User, WorkflowEvent
 from app.models.enums import DeliveryStatus, UserRole
 from app.notifications.channels import enabled_channels, outage_active, set_outage
-from app.notifications.delivery import retry_delivery
+from app.notifications.delivery import attempt_now, retry_delivery
 
 router = APIRouter(tags=["notifications"])
 
@@ -232,3 +232,22 @@ def simulate_outage(body: OutageIn, user: Admin, db: DB) -> dict[str, bool]:
     record_event(db, "notification_outage_simulated", actor_id=user.id, broken=body.broken)
     db.commit()
     return {"outage_simulated": body.broken}
+
+
+@router.post("/notifications/deliveries/{delivery_id}/attempt", response_model=DeliveryOut)
+def attempt(delivery_id: uuid.UUID, user: Admin, db: DB) -> DeliveryOut:
+    """Dev only: try a failed delivery now, skipping its backoff. Counts as an attempt, so a few
+    of these on a broken mailbox end in `dead` within seconds."""
+    if get_settings().env != "dev":
+        raise HTTPException(status_code=403, detail="Trying early is only allowed in dev")
+    delivery = db.scalar(
+        select(NotificationDelivery).where(NotificationDelivery.id == delivery_id).with_for_update()
+    )
+    if delivery is None:
+        raise HTTPException(status_code=404, detail="Delivery not found")
+    if delivery.status != DeliveryStatus.FAILED:
+        raise HTTPException(status_code=409, detail="Only a delivery that is retrying can be tried")
+    attempt_now(db, delivery)
+    db.commit()
+    (row,) = _deliveries(db, NotificationDelivery.id == delivery.id, limit=1)
+    return _delivery_out(row)

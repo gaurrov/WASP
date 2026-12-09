@@ -289,8 +289,17 @@ const OWNER_LABELS: Record<Owner["role"], string> = {
 export const ownerLabel = (role: Owner["role"]) => OWNER_LABELS[role];
 
 /** Who holds the case: the role, and the person's name when one is assigned. */
-export function OwnerBadge({ owner, meId }: { owner: Owner; meId?: string }) {
-  const staff = owner.role === "reviewer" || owner.role === "committee_officer";
+export function OwnerBadge({
+  owner,
+  meId,
+  showPerson = true,
+}: {
+  owner: Owner;
+  meId?: string;
+  /** Institutions are told the role only, never who holds the case. */
+  showPerson?: boolean;
+}) {
+  const staff = showPerson && (owner.role === "reviewer" || owner.role === "committee_officer");
   const person = owner.user_id && owner.user_id === meId ? "you" : owner.name;
   return (
     <span className="inline-flex flex-col leading-tight">

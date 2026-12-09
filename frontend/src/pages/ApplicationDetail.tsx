@@ -230,7 +230,10 @@ export default function ApplicationDetail() {
           journey && (
             <span className="flex flex-wrap items-center gap-3">
               <Pill tone="info">{journey.route_label}</Pill>
-              <OwnerBadge owner={{ role: journey.owner.role, user_id: null, name: journey.owner.name }} />
+              <OwnerBadge
+                owner={{ role: journey.owner.role, user_id: null, name: journey.owner.name }}
+                showPerson={!isInstitution}
+              />
             </span>
           )
         }
@@ -352,7 +355,7 @@ export default function ApplicationDetail() {
           {canEdit && <SubmitPanel app={app} onSubmit={onSubmit} disabled={submit.isPending || busy} />}
           <NextActionCard applicationId={app.id} />
           <CaseActions app={app} workflow={workflow} />
-          <HolderPanel app={app} meId={user?.id} showControls={!isInstitution} />
+          <HolderPanel app={app} meId={user?.id} showControls={!isInstitution} isInstitution={isInstitution} />
           <RouteSummary app={app} canChange={user?.role === "admin"} />
           <Panel title="Declared by the institution">
             <dl className="divide-y text-[15px]">
@@ -418,7 +421,7 @@ function ChecklistGroup({
               <button
                 onClick={() => setExpanded(!expanded)}
                 aria-expanded={expanded}
-                className="py-1 text-sm font-bold text-stamp underline-offset-2 hover:underline"
+                className="py-1 text-sm font-bold text-link underline underline-offset-2 hover:text-ink-hover"
               >
                 {expanded ? "Show fewer" : `Show all ${docs.length} files${hidden < docs.length ? ` (${hidden} more)` : ""}`}
               </button>
@@ -487,7 +490,7 @@ function DocumentRow({
   return (
     <li className="flex flex-wrap items-center gap-x-3 gap-y-1 py-1 text-sm">
       <FileText size={15} className="text-faint" aria-hidden />
-      <Link to={`/documents/${doc.id}`} className="font-bold text-stamp underline-offset-2 hover:underline">
+      <Link to={`/documents/${doc.id}`} className="font-bold text-link underline underline-offset-2 hover:text-ink-hover">
         {doc.filename}
       </Link>
       <span className="text-muted">
@@ -527,11 +530,21 @@ function ChecklistMark({ uploaded, required }: { uploaded: boolean; required: bo
 }
 
 /** Who holds the case right now, and the controls to claim, assign or release it. */
-function HolderPanel({ app, meId, showControls }: { app: Detail; meId?: string; showControls: boolean }) {
+function HolderPanel({
+  app,
+  meId,
+  showControls,
+  isInstitution,
+}: {
+  app: Detail;
+  meId?: string;
+  showControls: boolean;
+  isInstitution: boolean;
+}) {
   return (
     <Panel title="Who has this case">
       <div className="space-y-3 px-5 py-4">
-        <OwnerBadge owner={app.owner} meId={meId} />
+        <OwnerBadge owner={app.owner} meId={meId} showPerson={!isInstitution} />
         {showControls && <CaseHolderControls app={app} layout="stack" />}
       </div>
     </Panel>

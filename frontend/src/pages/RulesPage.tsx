@@ -127,7 +127,7 @@ function Candidates({ rule }: { rule: Rule }) {
     return (
       <p className="mt-4 rounded-[var(--radius-control)] bg-paper px-4 py-3 text-sm">
         No matching passages. Upload the Approval Process Handbook on the{" "}
-        <Link to="/handbook" className="font-bold text-stamp underline-offset-2 hover:underline">
+        <Link to="/handbook" className="font-bold text-link underline underline-offset-2 hover:text-ink-hover">
           Handbook
         </Link>{" "}
         page first.

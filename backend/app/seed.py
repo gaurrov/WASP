@@ -14,6 +14,7 @@ from app.storage import ensure_bucket
 from app.workflow.runner import setup_checkpointer
 
 DEMO_PASSWORD = "wasp1234"
+DEMO_REGIONS = {"reviewer@wasp.dev": "Tamil Nadu", "committee@wasp.dev": "Tamil Nadu"}
 
 
 def seed() -> None:
@@ -39,16 +40,19 @@ def seed() -> None:
             ("admin@wasp.dev", "WASP Admin", UserRole.ADMIN, None),
         ]
         for email, name, role, institution_id in users:
-            if db.scalar(select(User).where(User.email == email)) is None:
-                db.add(
-                    User(
-                        email=email,
-                        full_name=name,
-                        password_hash=hash_password(DEMO_PASSWORD),
-                        role=role,
-                        institution_id=institution_id,
-                    )
+            user = db.scalar(select(User).where(User.email == email))
+            if user is None:
+                user = User(
+                    email=email,
+                    full_name=name,
+                    password_hash=hash_password(DEMO_PASSWORD),
+                    role=role,
+                    institution_id=institution_id,
                 )
+                db.add(user)
+            # The regional office the demo staff sit in: a default filter, never a restriction.
+            if user.region is None and email in DEMO_REGIONS:
+                user.region = DEMO_REGIONS[email]
         db.commit()
         sync_rules(db)
     setup_checkpointer()

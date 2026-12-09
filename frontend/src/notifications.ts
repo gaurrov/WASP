@@ -50,5 +50,7 @@ export const markAllRead = () => api<{ marked: number }>("/notifications/read-al
 export const fetchOutbox = () => api<Outbox>("/notifications/outbox");
 export const retryDelivery = (id: string) =>
   api<Delivery>(`/notifications/deliveries/${id}/retry`, { method: "POST" });
+export const attemptDelivery = (id: string) =>
+  api<Delivery>(`/notifications/deliveries/${id}/attempt`, { method: "POST" });
 export const setMailboxOutage = (broken: boolean) =>
   apiJson<{ outage_simulated: boolean }>("/notifications/dev-mailbox/outage", "POST", { broken });

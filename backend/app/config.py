@@ -55,6 +55,9 @@ class Settings(BaseSettings):
     smtp_from: str = "wasp@localhost"
     smtp_starttls: bool = True
 
+    # The public verification pages need no sign-in, so they are rate limited per client address.
+    public_rate_limit_per_minute: int = 60
+
     # Local ONNX embedding model (fastembed, no GPU/torch). Dimension must match the model.
     embedding_model: str = "BAAI/bge-small-en-v1.5"
     embedding_dim: int = 384

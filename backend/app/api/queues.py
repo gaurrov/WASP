@@ -32,6 +32,7 @@ from app.queues import (
     stage_owner,
     waiting_since_map,
 )
+from app.regions import in_state
 
 router = APIRouter(tags=["queues"])
 
@@ -99,7 +100,7 @@ STAFF_GROUPS = [
 
 
 @router.get("/queues", response_model=QueuesOut)
-def get_queues(user: CurrentUser, db: DB) -> QueuesOut:
+def get_queues(user: CurrentUser, db: DB, state: str | None = None) -> QueuesOut:
     query = (
         select(Application, Institution.name)
         .join(Institution, Institution.id == Application.institution_id)
@@ -112,6 +113,8 @@ def get_queues(user: CurrentUser, db: DB) -> QueuesOut:
         query = query.where(committee_visibility(user), Application.status.in_(COMMITTEE_STAGES))
     else:
         query = query.where(Application.status != ApplicationStatus.DRAFT)
+    if state and user.role != UserRole.INSTITUTION:
+        query = query.where(in_state(state))  # a filter the user can widen, not a restriction
     rows = list(db.execute(query))
     apps = [a for a, _ in rows]
     since = waiting_since_map(db, apps)

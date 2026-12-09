@@ -257,7 +257,7 @@ function InstitutionTable({ group }: { group: QueueGroup }) {
               </td>
               <td className="px-5 py-3.5 text-sm text-muted">{caseRef(a)}</td>
               <td className="px-5 py-3.5">
-                <OwnerBadge owner={a.owner} />
+                <OwnerBadge owner={a.owner} showPerson={false} />
               </td>
               <td className="px-5 py-3.5 text-sm text-muted">{NEXT_STEP[a.status]}</td>
               <td className="px-5 py-3.5">

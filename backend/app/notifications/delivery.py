@@ -52,6 +52,49 @@ def claim_due(db: Session, now: datetime, limit: int = 50) -> list[NotificationD
     )
 
 
+def _attempt(
+    db: Session,
+    delivery: NotificationDelivery,
+    available: Mapping[str, Channel],
+    now: datetime,
+    result: DeliveryResult,
+) -> None:
+    """One delivery attempt: send, or record the failure (backoff, or dead at the limit)."""
+    notification = db.get(Notification, delivery.notification_id)
+    max_attempts = get_settings().notify_max_attempts
+    delivery.attempts += 1
+    try:
+        channel = available.get(delivery.channel)
+        if channel is None:
+            raise ChannelError(f"Channel '{delivery.channel}' is not configured")
+        channel.send(Message(**delivery.rendered))
+    except ChannelError as exc:
+        delivery.last_error = str(exc)[:500]
+        dead = delivery.attempts >= max_attempts
+        delivery.status = DeliveryStatus.DEAD if dead else DeliveryStatus.FAILED
+        delivery.next_attempt_at = (
+            None if dead else now + timedelta(seconds=backoff_seconds(delivery.attempts))
+        )
+        result.dead += dead
+        result.failed += not dead
+        outcome = "notification_delivery_dead" if dead else "notification_delivery_failed"
+    else:
+        delivery.status, delivery.sent_at = DeliveryStatus.SENT, now
+        delivery.last_error, delivery.next_attempt_at = None, None
+        result.sent += 1
+        outcome = "notification_delivered"
+    record_event(
+        db,
+        outcome,
+        application_id=notification.application_id if notification else None,
+        delivery_id=str(delivery.id),
+        notification_id=str(delivery.notification_id),
+        channel=delivery.channel,
+        attempts=delivery.attempts,
+        error=delivery.last_error,
+    )
+
+
 def deliver_pending(
     db: Session,
     now: datetime | None = None,
@@ -61,43 +104,23 @@ def deliver_pending(
     """Attempt every due delivery once, record the outcome, and commit."""
     now = now or datetime.now(UTC)
     available = channels if channels is not None else {c.name: c for c in enabled_channels()}
-    max_attempts = get_settings().notify_max_attempts
     result = DeliveryResult()
     for delivery in claim_due(db, now, limit):
-        notification = db.get(Notification, delivery.notification_id)
-        delivery.attempts += 1
-        try:
-            channel = available.get(delivery.channel)
-            if channel is None:
-                raise ChannelError(f"Channel '{delivery.channel}' is not configured")
-            channel.send(Message(**delivery.rendered))
-        except ChannelError as exc:
-            delivery.last_error = str(exc)[:500]
-            dead = delivery.attempts >= max_attempts
-            delivery.status = DeliveryStatus.DEAD if dead else DeliveryStatus.FAILED
-            delivery.next_attempt_at = (
-                None if dead else now + timedelta(seconds=backoff_seconds(delivery.attempts))
-            )
-            result.dead += dead
-            result.failed += not dead
-            outcome = "notification_delivery_dead" if dead else "notification_delivery_failed"
-        else:
-            delivery.status, delivery.sent_at = DeliveryStatus.SENT, now
-            delivery.last_error, delivery.next_attempt_at = None, None
-            result.sent += 1
-            outcome = "notification_delivered"
-        record_event(
-            db,
-            outcome,
-            application_id=notification.application_id if notification else None,
-            delivery_id=str(delivery.id),
-            notification_id=str(delivery.notification_id),
-            channel=delivery.channel,
-            attempts=delivery.attempts,
-            error=delivery.last_error,
-        )
+        _attempt(db, delivery, available, now, result)
     db.commit()
     return result
+
+
+def attempt_now(
+    db: Session,
+    delivery: NotificationDelivery,
+    channels: Mapping[str, Channel] | None = None,
+) -> None:
+    """Dev tool: make one attempt on a failed delivery without waiting for its backoff, counting
+    it like any other attempt. Five of these on a broken channel reach `dead`, so the whole
+    lifecycle can be shown live. The caller holds the row lock and commits."""
+    available = channels if channels is not None else {c.name: c for c in enabled_channels()}
+    _attempt(db, delivery, available, datetime.now(UTC), DeliveryResult())
 
 
 def retry_delivery(db: Session, delivery: NotificationDelivery, actor_id) -> None:

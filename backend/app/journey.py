@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session
 
 from app.checklists import APPLICATION_TYPES
 from app.config import get_settings
-from app.milestones import day_end, stage_milestones, template_for
+from app.milestones import StageTemplate, day_end, stage_milestones, template_for
 from app.models import Application, CaseMilestone, Document, Institution, User, WorkflowEvent
 from app.models.enums import (
     ApplicationStatus,
@@ -139,12 +139,20 @@ def _case_label(application: Application) -> str:
     return f"{APPLICATION_TYPES[application.application_type].label} {application.academic_year}"
 
 
-def _pending(db: Session, application: Application) -> list[CaseMilestone]:
-    return [
-        m
-        for m in stage_milestones(db, application.id, application.status.value)
-        if m.status == MilestoneStatus.PENDING
-    ]
+def milestone_due(
+    template: StageTemplate | None, rows: list[CaseMilestone], row: CaseMilestone
+) -> datetime | None:
+    """When a milestone is due: its stored deadline, or the end of the day its booking falls on.
+    The journey and the next-action card both use this, so they always show the same date."""
+    if row.due_at is not None:
+        return row.due_at
+    definition = template.get(row.kind) if template else None
+    if definition is None or definition.due is None or not definition.due.on_date_of:
+        return None
+    booking = next((r for r in rows if r.kind == definition.due.on_date_of), None)
+    if booking is None or booking.status != MilestoneStatus.DONE or "date" not in booking.data:
+        return None
+    return day_end(date.fromisoformat(booking.data["date"]))
 
 
 def _scheduled(db: Session, application: Application) -> tuple[date, int] | None:
@@ -353,7 +361,8 @@ def _staff_action(
         )
     if status in COMMITTEE_STAGES:
         template = template_for(status.value)
-        pending = _pending(db, application)
+        rows = stage_milestones(db, application.id, status.value)
+        pending = [m for m in rows if m.status == MilestoneStatus.PENDING]
         if pending:
             first = pending[0]
             definition = template.get(first.kind) if template else None
@@ -363,7 +372,7 @@ def _staff_action(
             return (
                 action,
                 f"{steps} left before the case can move on.",
-                first.due_at or sla,
+                milestone_due(template, rows, first) or sla,
                 [m.kind for m in pending],  # replaced with labels below
             )
         _, nxt = stage_neighbors(application)
@@ -441,7 +450,8 @@ def _steps(
     template = template_for(stage)
     if template is None:
         return []
-    rows = {m.kind: m for m in stage_milestones(db, application.id, stage)}
+    all_rows = stage_milestones(db, application.id, stage)
+    rows = {m.kind: m for m in all_rows}
     institution = _is_institution(viewer)
     steps: list[MilestoneStep] = []
     marked_current = False
@@ -452,7 +462,8 @@ def _steps(
             step_state = "done"
         elif state == "current" and row is not None and not marked_current:
             marked_current = True
-            late = row.due_at is not None and now > row.due_at and not institution
+            due = milestone_due(template, all_rows, row)
+            late = due is not None and now > due and not institution
             step_state = "overdue" if late else "current"
         else:
             step_state = "pending"
@@ -461,7 +472,9 @@ def _steps(
                 kind=d.kind,
                 label=d.label,
                 state=step_state,
-                due_at=None if institution or row is None else row.due_at,
+                due_at=None
+                if institution or row is None
+                else milestone_due(template, all_rows, row),
                 completed_at=row.completed_at if done and row else None,
                 date=row.data.get("date") if done and row and d.input == "schedule" else None,
             )

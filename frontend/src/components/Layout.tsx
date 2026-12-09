@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { Bell, BellRing, BookOpen, FolderOpen, LayoutGrid, LogOut, Scale } from "lucide-react";
+import { Bell, BellRing, BookOpen, FileBarChart, FolderOpen, LayoutGrid, LogOut, Scale } from "lucide-react";
 import type { ReactNode } from "react";
 import { Link, NavLink } from "react-router";
 import { fetchAlertSummary } from "../applications";
@@ -67,6 +67,7 @@ export default function Layout({ children }: { children: ReactNode }) {
     { to: "/alerts", label: "Alerts", icon: BellRing, count: summary?.open, urgent: !!summary?.critical },
     // Messages, not obligations: the badge is ink, so it never reads as an alert.
     { to: "/notifications", label: "Notifications", icon: Bell, count: unread?.unread, quiet: true, word: "unread" },
+    ...(user.role !== "institution" ? [{ to: "/reports", label: "Reports", icon: FileBarChart }] : []),
     ...(canReview(user.role)
       ? [
           { to: "/rules", label: "Rules", icon: Scale },
@@ -126,8 +127,21 @@ export default function Layout({ children }: { children: ReactNode }) {
       </aside>
 
       <div className="min-w-0">
-        <div className="flex items-center justify-end gap-3 border-b bg-sheet px-5 py-2 text-sm lg:hidden">
-          <span className="text-muted">{user.full_name}</span>
+        <div className="flex items-center justify-end gap-4 border-b bg-sheet px-5 py-2 text-sm lg:hidden">
+          <Link
+            to="/notifications"
+            className="relative mr-auto inline-flex items-center gap-2 py-1 font-medium text-ink"
+            aria-label={unread?.unread ? `Notifications, ${unread.unread} unread` : "Notifications"}
+          >
+            <Bell size={18} strokeWidth={1.75} aria-hidden />
+            Notifications
+            {!!unread?.unread && (
+              <span className="rounded-full bg-ink px-1.5 text-xs leading-5 font-bold text-white" aria-hidden>
+                {unread.unread}
+              </span>
+            )}
+          </Link>
+          <span className="truncate text-muted">{user.full_name}</span>
           <button onClick={logout} className="text-muted hover:text-ink">
             Sign out
           </button>
