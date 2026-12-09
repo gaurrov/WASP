@@ -170,3 +170,100 @@ def test_reviewer_document_reprocess_reevaluates(client, case):
     # Same document set, so only the document-set rules re-run; the case keeps waiting.
     assert wf["round"] == 2
     assert wf["waiting_for"] == "reviewer"
+
+
+def test_evc_sac_shc_route_revert_analytics_and_ai_brief(client, make_user):
+    institution = make_user(UserRole.INSTITUTION)
+    reviewer = make_user(UserRole.REVIEWER)
+
+    payload = {**NEW_APP, "workflow_route": "evc_sac_shc"}
+    created = client.post(
+        "/api/applications", json=payload, headers=auth_headers(institution)
+    ).json()
+    app_id = created["id"]
+    assert created["workflow_route"] == "evc_sac_shc"
+
+    client.post(f"/api/applications/{app_id}/submit", headers=auth_headers(institution))
+    assert get(client, reviewer, f"applications/{app_id}")["status"] == "needs_review"
+
+    # AI brief endpoint returns 200 with synthesized brief and clarification draft
+    brief = get(client, reviewer, f"applications/{app_id}/ai-brief")
+    assert "reviewer_brief" in brief and len(brief["reviewer_brief"]) > 0
+    assert "clarification_draft" in brief
+
+    # Override all open findings so Scrutiny can advance to EVC
+    for f in get(client, reviewer, f"applications/{app_id}/findings"):
+        if f["status"] in {"fail", "needs_review", "unable_to_determine"}:
+            res = post(
+                client,
+                reviewer,
+                f"findings/{f['id']}/review",
+                {"outcome": "override", "comment": "Verified offline during scrutiny."},
+            )
+            assert res.status_code == 201
+
+    # Direct final approval is blocked until EVC and SAC/SHC stages complete
+    assert post(client, reviewer, f"applications/{app_id}/decision", APPROVE).status_code == 409
+
+    # Advance Scrutiny -> EVC
+    assert (
+        post(
+            client,
+            reviewer,
+            f"applications/{app_id}/stage",
+            {"action": "advance", "reason": "Scrutiny cleared; forwarding to EVC."},
+        ).status_code
+        == 202
+    )
+    assert get(client, reviewer, f"applications/{app_id}")["status"] == "evc_review"
+
+    # Advance EVC -> SAC/SHC
+    assert (
+        post(
+            client,
+            reviewer,
+            f"applications/{app_id}/stage",
+            {"action": "advance", "reason": "EVC inspection completed; forwarding to SAC/SHC."},
+        ).status_code
+        == 202
+    )
+    assert get(client, reviewer, f"applications/{app_id}")["status"] == "sac_shc_review"
+
+    # Revert SAC/SHC -> EVC with mandatory reason
+    assert (
+        post(
+            client,
+            reviewer,
+            f"applications/{app_id}/stage",
+            {"action": "revert", "reason": "Reverting to EVC to re-verify lab photos."},
+        ).status_code
+        == 202
+    )
+    assert get(client, reviewer, f"applications/{app_id}")["status"] == "evc_review"
+
+    # Advance EVC -> SAC/SHC -> Ready for Decision -> Approve
+    post(
+        client,
+        reviewer,
+        f"applications/{app_id}/stage",
+        {"action": "advance", "reason": "EVC lab photos re-verified."},
+    )
+    post(
+        client,
+        reviewer,
+        f"applications/{app_id}/stage",
+        {"action": "advance", "reason": "SAC/SHC hearing cleared for final decision."},
+    )
+    assert get(client, reviewer, f"applications/{app_id}")["status"] == "ready_for_decision"
+
+    # Analytics endpoint reflects submitted case, route, ageing, and region
+    analytics = get(client, reviewer, "applications/analytics")
+    assert analytics["total_submitted"] >= 1
+    assert analytics["pending_count"] >= 1
+    assert analytics["by_route"].get("evc_sac_shc", 0) >= 1
+    assert sum(b["count"] for b in analytics["ageing_buckets"]) == analytics["pending_count"]
+    assert len(analytics["by_region"]) >= 1
+
+    # Final approval now succeeds
+    assert post(client, reviewer, f"applications/{app_id}/decision", APPROVE).status_code == 202
+    assert get(client, reviewer, f"applications/{app_id}")["status"] == "approved"

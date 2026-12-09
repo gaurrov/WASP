@@ -2,11 +2,14 @@ import { useQuery } from "@tanstack/react-query";
 import { ChevronRight } from "lucide-react";
 import { Link } from "react-router";
 import {
+  ROUTE_LABELS,
   fetchAlerts,
+  fetchAnalytics,
   fetchApplications,
   fetchRules,
   type ApplicationStatus,
   type ApplicationSummary,
+  type WorkflowRoute,
 } from "../applications";
 import { useAuth } from "../auth";
 import AlertCard from "../components/AlertCard";
@@ -21,9 +24,10 @@ import {
 } from "../components/ui";
 
 const STAGES: { label: string; statuses: ApplicationStatus[] }[] = [
-  { label: "Needs review", statuses: ["needs_review", "submitted", "processing"] },
+  { label: "Scrutiny review", statuses: ["needs_review", "submitted", "processing"] },
+  { label: "EVC / SAC-SHC", statuses: ["evc_review", "sac_shc_review"] },
   { label: "Ready for decision", statuses: ["ready_for_decision"] },
-  { label: "With the institution", statuses: ["clarification_requested"] },
+  { label: "With institution", statuses: ["clarification_requested"] },
   { label: "Decided", statuses: ["approved", "rejected"] },
 ];
 
@@ -32,8 +36,10 @@ export const NEXT_STEP: Record<ApplicationStatus, string> = {
   draft: "Upload documents and submit",
   submitted: "Being checked",
   processing: "Being checked",
-  needs_review: "With an AICTE reviewer",
-  ready_for_decision: "Awaiting decision",
+  needs_review: "Under Scrutiny review",
+  evc_review: "With Expert Visit Committee (EVC)",
+  sac_shc_review: "With Standing Appellate / Hearing Committee (SAC/SHC)",
+  ready_for_decision: "Awaiting final decision",
   clarification_requested: "Respond to the clarification request",
   approved: "Approved; keep certificates current",
   rejected: "Rejected; see the reviewer's reason",
@@ -48,12 +54,15 @@ export default function Dashboard() {
     queryFn: () => fetchAlerts({ status: "open" }),
   });
   const { data: rules = [] } = useQuery({ queryKey: ["rules"], queryFn: fetchRules, enabled: isStaff });
+  const { data: analytics } = useQuery({ queryKey: ["analytics"], queryFn: fetchAnalytics, enabled: isStaff });
   if (!user) return null;
 
   const draftRules = rules.filter((r) => !r.internal && r.status !== "approved").length;
   const actionable = isStaff
     ? apps
-        .filter((a) => a.status === "needs_review" || a.status === "ready_for_decision")
+        .filter((a) =>
+          ["needs_review", "evc_review", "sac_shc_review", "ready_for_decision"].includes(a.status),
+        )
         .sort((a, b) => (a.submitted_at ?? "").localeCompare(b.submitted_at ?? ""))
     : apps;
 
@@ -76,11 +85,11 @@ export default function Dashboard() {
       />
 
       {isStaff && (
-        <dl className="mb-8 grid grid-cols-2 overflow-hidden rounded-[var(--radius-panel)] border bg-sheet sm:grid-cols-4">
+        <dl className="mb-8 grid grid-cols-2 overflow-hidden rounded-[var(--radius-panel)] border bg-sheet sm:grid-cols-5">
           {STAGES.map((s, i) => (
             <div
               key={s.label}
-              className={`px-5 py-4 ${i % 2 ? "border-l" : ""} ${i > 1 ? "max-sm:border-t sm:border-l" : ""}`}
+              className={`px-5 py-4 ${i > 0 ? "border-t sm:border-t-0 sm:border-l" : ""}`}
             >
               <dt className="text-sm text-muted">{s.label}</dt>
               <dd className="mt-1 text-[1.75rem] leading-none font-bold">
@@ -89,6 +98,74 @@ export default function Dashboard() {
             </div>
           ))}
         </dl>
+      )}
+
+      {isStaff && analytics && (
+        <div className="mb-8 grid gap-8 lg:grid-cols-2">
+          <Panel
+            title="Pending applications by age"
+            actions={<span className="text-xs text-muted">{analytics.pending_count} pending total</span>}
+          >
+            <div className="space-y-3 px-5 py-4">
+              {analytics.ageing_buckets.map((b) => {
+                const max = Math.max(1, ...analytics.ageing_buckets.map((x) => x.count));
+                const pct = Math.round((b.count / max) * 100);
+                return (
+                  <div key={b.bucket} className="space-y-1">
+                    <div className="flex justify-between text-xs font-medium">
+                      <span>{b.bucket}</span>
+                      <span>{b.count}</span>
+                    </div>
+                    <div className="h-2 w-full overflow-hidden rounded-full bg-paper">
+                      <div className="h-full rounded-full bg-ink transition-all" style={{ width: `${pct}%` }} />
+                    </div>
+                  </div>
+                );
+              })}
+              <div className="mt-3 flex flex-wrap gap-2 border-t pt-3 text-xs text-muted">
+                {Object.entries(analytics.by_route).map(([route, cnt]) => (
+                  <span key={route} className="rounded bg-paper px-2 py-1">
+                    {ROUTE_LABELS[route as WorkflowRoute] ?? route}: <strong className="text-ink">{cnt}</strong>
+                  </span>
+                ))}
+              </div>
+            </div>
+          </Panel>
+
+          <Panel
+            title="By state"
+            actions={<span className="text-xs text-muted">{analytics.total_submitted} submitted</span>}
+          >
+            {analytics.by_region.length === 0 ? (
+              <p className="px-5 py-5 text-sm text-muted">No submitted applications across regions yet.</p>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-sm">
+                  <thead className="border-b text-xs text-muted">
+                    <tr>
+                      <th className="px-5 py-2.5 font-normal">State</th>
+                      <th className="px-3 py-2.5 font-normal">Total</th>
+                      <th className="px-3 py-2.5 font-normal">Pending</th>
+                      <th className="px-3 py-2.5 font-normal">Approved</th>
+                      <th className="px-5 py-2.5 font-normal">Rejected</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y">
+                    {analytics.by_region.map((r) => (
+                      <tr key={r.region}>
+                        <td className="px-5 py-2.5 font-medium">{r.region}</td>
+                        <td className="px-3 py-2.5">{r.total}</td>
+                        <td className="px-3 py-2.5 text-review">{r.pending}</td>
+                        <td className="px-3 py-2.5 text-pass">{r.approved}</td>
+                        <td className="px-5 py-2.5 text-fail">{r.rejected}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </Panel>
+        </div>
       )}
 
       <div className="grid items-start gap-8 lg:grid-cols-[1.45fr_1fr]">

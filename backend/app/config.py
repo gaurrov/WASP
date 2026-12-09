@@ -11,6 +11,10 @@ class Settings(BaseSettings):
     redis_url: str = "redis://localhost:6379/0"
     celery_eager: bool = False
 
+    # "s3" (SeaweedFS in Docker Compose) or "local" (a directory, for running without Docker).
+    storage_backend: str = "s3"
+    local_storage_dir: str = "./data/documents"
+
     s3_endpoint: str = "http://localhost:8333"
     s3_access_key: str = "wasp"
     s3_secret_key: str = "wasp-secret"
@@ -37,6 +41,13 @@ class Settings(BaseSettings):
     embedding_model: str = "BAAI/bge-small-en-v1.5"
     embedding_dim: int = 384
     model_cache_dir: str = "/models"
+
+    # Optional local in-process LLM for the reviewer brief (Hugging Face transformers; torch and
+    # transformers are not in the default image). Off, or failing to load, means the brief is
+    # built deterministically from the findings. llm_model_id is a local path or a hub id.
+    llm_enabled: bool = False
+    llm_model_id: str = ""
+    llm_max_new_tokens: int = 220
 
 
 @lru_cache

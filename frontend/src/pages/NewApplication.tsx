@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
 import { useNavigate } from "react-router";
-import { createApplication, fetchApplicationTypes } from "../applications";
+import { ROUTE_LABELS, createApplication, fetchApplicationTypes, type WorkflowRoute } from "../applications";
 import Layout from "../components/Layout";
 import { Button, ErrorText, Field, PageHeader, Panel, inputClass } from "../components/ui";
 
@@ -17,6 +17,7 @@ export default function NewApplication() {
 
   const [type, setType] = useState("");
   const [academicYear, setAcademicYear] = useState(defaultAcademicYear);
+  const [workflowRoute, setWorkflowRoute] = useState<WorkflowRoute>("scrutiny_only");
   const [programme, setProgramme] = useState("");
   const [intake, setIntake] = useState("");
   const [faculty, setFaculty] = useState("");
@@ -36,6 +37,7 @@ export default function NewApplication() {
     create.mutate({
       application_type: selected!.code,
       academic_year: academicYear,
+      workflow_route: workflowRoute,
       declared: { programme, sanctioned_intake: Number(intake), faculty_count: Number(faculty) },
     });
   };
@@ -70,6 +72,21 @@ export default function NewApplication() {
                   className={inputClass}
                 />
               </Field>
+              <div className="sm:col-span-2">
+                <Field label="Approval route" hint="Which committee stages the application goes through after scrutiny">
+                  <select
+                    value={workflowRoute}
+                    onChange={(e) => setWorkflowRoute(e.target.value as WorkflowRoute)}
+                    className={inputClass}
+                  >
+                    {(Object.entries(ROUTE_LABELS) as [WorkflowRoute, string][]).map(([code, label]) => (
+                      <option key={code} value={code}>
+                        {label}
+                      </option>
+                    ))}
+                  </select>
+                </Field>
+              </div>
             </div>
             <div className="border-t px-5 py-5">
               <h3 className="font-bold">What you're declaring</h3>

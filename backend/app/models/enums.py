@@ -7,11 +7,19 @@ class UserRole(StrEnum):
     ADMIN = "admin"
 
 
+class WorkflowRoute(StrEnum):
+    SCRUTINY_ONLY = "scrutiny_only"
+    SCRUTINY_EVC = "scrutiny_evc"
+    EVC_SAC_SHC = "evc_sac_shc"
+
+
 class ApplicationStatus(StrEnum):
     DRAFT = "draft"
     SUBMITTED = "submitted"
     PROCESSING = "processing"
     NEEDS_REVIEW = "needs_review"
+    EVC_REVIEW = "evc_review"
+    SAC_SHC_REVIEW = "sac_shc_review"
     CLARIFICATION_REQUESTED = "clarification_requested"
     READY_FOR_DECISION = "ready_for_decision"
     APPROVED = "approved"

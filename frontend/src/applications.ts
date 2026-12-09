@@ -1,10 +1,20 @@
 import { api, apiJson, tokenStore } from "./api";
 
+export type WorkflowRoute = "scrutiny_only" | "scrutiny_evc" | "evc_sac_shc";
+
+export const ROUTE_LABELS: Record<WorkflowRoute, string> = {
+  scrutiny_only: "Scrutiny only",
+  scrutiny_evc: "Scrutiny and EVC",
+  evc_sac_shc: "Scrutiny, EVC and SAC/SHC",
+};
+
 export type ApplicationStatus =
   | "draft"
   | "submitted"
   | "processing"
   | "needs_review"
+  | "evc_review"
+  | "sac_shc_review"
   | "clarification_requested"
   | "ready_for_decision"
   | "approved"
@@ -87,6 +97,7 @@ export interface ApplicationSummary {
   application_type: string;
   application_type_label: string;
   academic_year: string;
+  workflow_route: WorkflowRoute;
   status: ApplicationStatus;
   submitted_at: string | null;
   created_at: string;
@@ -102,13 +113,32 @@ export interface ApplicationDetail extends ApplicationSummary {
 
 export const EDITABLE: ApplicationStatus[] = ["draft", "clarification_requested"];
 
+export interface AIBrief {
+  reviewer_brief: string;
+  clarification_draft: string;
+}
+
+export const fetchAIBrief = (id: string) => api<AIBrief>(`/applications/${id}/ai-brief`);
+
 export const fetchApplicationTypes = () => api<ApplicationType[]>("/application-types");
 export const fetchApplications = () => api<ApplicationSummary[]>("/applications");
 export const fetchApplication = (id: string) => api<ApplicationDetail>(`/applications/${id}`);
 
+export interface Analytics {
+  total_submitted: number;
+  pending_count: number;
+  by_stage: Record<string, number>;
+  by_route: Record<string, number>;
+  ageing_buckets: { bucket: string; count: number }[];
+  by_region: { region: string; total: number; pending: number; approved: number; rejected: number }[];
+}
+
+export const fetchAnalytics = () => api<Analytics>("/applications/analytics");
+
 export const createApplication = (body: {
   application_type: string;
   academic_year: string;
+  workflow_route?: WorkflowRoute;
   declared: DeclaredValues;
 }) => apiJson<ApplicationDetail>("/applications", "POST", body);
 
@@ -308,6 +338,9 @@ export interface Workflow {
   started: boolean;
   finished: boolean;
   waiting_for: "extraction" | "reviewer" | "institution" | null;
+  workflow_route: WorkflowRoute;
+  previous_stage: ApplicationStatus | null;
+  next_stage: ApplicationStatus | null;
   round: number;
   rechecked: string[];
   total_rules: number;
@@ -332,6 +365,9 @@ export const requestClarification = (applicationId: string, message: string, fin
 
 export const decideApplication = (applicationId: string, decision: "approve" | "reject", reason: string) =>
   apiJson<{ status: string }>(`/applications/${applicationId}/decision`, "POST", { decision, reason });
+
+export const transitionStage = (applicationId: string, action: "advance" | "revert", reason: string) =>
+  apiJson<{ status: string }>(`/applications/${applicationId}/stage`, "POST", { action, reason });
 
 // --- Alerts -----------------------------------------------------------------------------
 

@@ -7,14 +7,31 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.agents import draft_clarification_notice, summarize_case_findings
 from app.api.applications import load_application
 from app.audit import record_event
 from app.auth import CurrentUser, require_roles
 from app.db import get_db
-from app.models import Application, Finding, ReviewDecision, User, WorkflowEvent
-from app.models.enums import FindingStatus, ReviewOutcome, UserRole
+from app.models import (
+    Application,
+    ComplianceRule,
+    ExtractedFact,
+    Finding,
+    Institution,
+    ReviewDecision,
+    User,
+    WorkflowEvent,
+)
+from app.models.enums import (
+    ApplicationStatus,
+    FindingStatus,
+    ReviewOutcome,
+    UserRole,
+    WorkflowRoute,
+)
 from app.rules.engine import active_rules
 from app.workflow import runner
+from app.workflow.graph import stage_neighbors
 from app.workflow.reviews import latest_reviews
 from app.workflow.tasks import send_event
 
@@ -38,6 +55,9 @@ class WorkflowOut(BaseModel):
     started: bool
     finished: bool
     waiting_for: str | None
+    workflow_route: WorkflowRoute
+    previous_stage: ApplicationStatus | None
+    next_stage: ApplicationStatus | None
     round: int
     rechecked: list[str]
     total_rules: int
@@ -46,6 +66,11 @@ class WorkflowOut(BaseModel):
     unreviewed_findings: int
     confirmed_deficiencies: int
     events: list[EventOut]
+
+
+class StageActionIn(BaseModel):
+    action: Literal["advance", "revert"]
+    reason: str = Field(min_length=5, max_length=2000)
 
 
 class ReviewIn(BaseModel):
@@ -98,10 +123,14 @@ def get_workflow(application_id: uuid.UUID, user: CurrentUser, db: DB) -> Workfl
         .order_by(WorkflowEvent.created_at)
     )
     unreviewed, confirmed = review_state(db, application)
+    prev_stage, next_stage = stage_neighbors(application)
     return WorkflowOut(
         started=case.started,
         finished=case.finished,
         waiting_for=case.waiting_for,
+        workflow_route=application.workflow_route,
+        previous_stage=prev_stage,
+        next_stage=next_stage,
         round=case.round,
         rechecked=case.rechecked,
         total_rules=len(active_rules(db, application)),
@@ -181,11 +210,70 @@ def request_clarification(
     return {"status": "queued"}
 
 
+@router.post("/applications/{application_id}/stage", status_code=202)
+def update_stage(
+    application_id: uuid.UUID, body: StageActionIn, user: Staff, db: DB
+) -> dict[str, str]:
+    """Move to the next committee stage on the route (EVC, SAC/SHC, final), or back one stage.
+
+    Both directions need a reason, which goes into the audit trail.
+    """
+    application = load_application(db, application_id, user)
+    require_waiting_for_reviewer(application)
+    prev_stage, next_stage = stage_neighbors(application)
+    if body.action == "advance":
+        if next_stage is None:
+            raise HTTPException(status_code=409, detail="Application is already at the final stage")
+        if application.status == ApplicationStatus.NEEDS_REVIEW:
+            unreviewed, confirmed = review_state(db, application)
+            if unreviewed:
+                raise HTTPException(
+                    status_code=409,
+                    detail=(
+                        "Review every open finding before leaving scrutiny "
+                        f"({unreviewed} remaining)"
+                    ),
+                )
+            if confirmed:
+                raise HTTPException(
+                    status_code=409,
+                    detail=(
+                        f"{confirmed} confirmed deficiency(ies): request a clarification or reject"
+                    ),
+                )
+        event_type = "advance_stage"
+    else:
+        if prev_stage is None:
+            raise HTTPException(status_code=409, detail="Application cannot be reverted further")
+        event_type = "revert_stage"
+
+    send_event(
+        application.id,
+        {
+            "type": event_type,
+            "reason": body.reason.strip(),
+            "actor_id": str(user.id),
+        },
+    )
+    return {"status": "queued"}
+
+
 @router.post("/applications/{application_id}/decision", status_code=202)
 def decide(application_id: uuid.UUID, body: DecisionIn, user: Staff, db: DB) -> dict[str, str]:
     application = load_application(db, application_id, user)
     require_waiting_for_reviewer(application)
     if body.decision == "approve":
+        if (
+            application.workflow_route != WorkflowRoute.SCRUTINY_ONLY
+            and application.status != ApplicationStatus.READY_FOR_DECISION
+        ):
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    f"Complete the current committee stage ({application.status.value}) "
+                    "before final approval"
+                ),
+            )
         unreviewed, confirmed = review_state(db, application)
         if unreviewed:
             raise HTTPException(
@@ -207,3 +295,52 @@ def decide(application_id: uuid.UUID, body: DecisionIn, user: Staff, db: DB) -> 
         },
     )
     return {"status": "queued"}
+
+
+@router.get("/applications/{application_id}/ai-brief")
+def get_ai_brief(application_id: uuid.UUID, db: DB, user: Staff) -> dict[str, str]:
+    """Generate an on-demand local edge AI reviewer brief and clarification draft."""
+    application = load_application(db, application_id, user)
+    rows = list(
+        db.execute(
+            select(Finding, ComplianceRule)
+            .join(ComplianceRule, ComplianceRule.id == Finding.rule_id)
+            .where(
+                Finding.application_id == application.id,
+                Finding.is_current,
+            )
+        )
+    )
+    payload = [
+        {
+            "rule_id": rule.rule_code,
+            "title": rule.title,
+            "status": f.status.value if hasattr(f.status, "value") else str(f.status),
+            "detail": f.reason or "",
+        }
+        for f, rule in rows
+    ]
+    auth_facts = list(
+        db.scalars(
+            select(ExtractedFact).where(
+                ExtractedFact.application_id == application.id,
+                ExtractedFact.field_name == "document_authenticity",
+            )
+        )
+    )
+    for af in auth_facts:
+        if af.value == "fake":
+            payload.append(
+                {
+                    "rule_id": "AUTHENTICITY-SCAN",
+                    "title": "Document authenticity scan (advisory)",
+                    "status": "needs_review",
+                    "detail": f"Possible tampering or duplication: {af.raw_text or af.value}",
+                }
+            )
+    inst = db.get(Institution, application.institution_id)
+    inst_name = inst.name if inst else "Institution"
+    return {
+        "reviewer_brief": summarize_case_findings(payload),
+        "clarification_draft": draft_clarification_notice(inst_name, payload),
+    }

@@ -26,11 +26,42 @@ from sqlalchemy import select
 from app.audit import record_event
 from app.db import SessionLocal
 from app.models import Application, Document, Finding
-from app.models.enums import ApplicationStatus, FindingStatus, ProcessingStatus
+from app.models.enums import ApplicationStatus, FindingStatus, ProcessingStatus, WorkflowRoute
 from app.rules.engine import active_rules, evaluate
 from app.workflow.affected import affected_rule_codes, changed_documents, document_snapshot
 
 CLEAN = {FindingStatus.PASS, FindingStatus.NOT_APPLICABLE}
+
+ROUTE_STAGES: dict[WorkflowRoute, list[ApplicationStatus]] = {
+    WorkflowRoute.SCRUTINY_ONLY: [
+        ApplicationStatus.NEEDS_REVIEW,
+        ApplicationStatus.READY_FOR_DECISION,
+    ],
+    WorkflowRoute.SCRUTINY_EVC: [
+        ApplicationStatus.NEEDS_REVIEW,
+        ApplicationStatus.EVC_REVIEW,
+        ApplicationStatus.READY_FOR_DECISION,
+    ],
+    WorkflowRoute.EVC_SAC_SHC: [
+        ApplicationStatus.NEEDS_REVIEW,
+        ApplicationStatus.EVC_REVIEW,
+        ApplicationStatus.SAC_SHC_REVIEW,
+        ApplicationStatus.READY_FOR_DECISION,
+    ],
+}
+
+
+def stage_neighbors(
+    application: Application,
+) -> tuple[ApplicationStatus | None, ApplicationStatus | None]:
+    """Return (previous_stage, next_stage) along the application's configured workflow route."""
+    ladder = ROUTE_STAGES.get(application.workflow_route, ROUTE_STAGES[WorkflowRoute.SCRUTINY_ONLY])
+    if application.status not in ladder:
+        return None, None
+    idx = ladder.index(application.status)
+    prev_stage = ladder[idx - 1] if idx > 0 else None
+    next_stage = ladder[idx + 1] if idx + 1 < len(ladder) else None
+    return prev_stage, next_stage
 
 
 class CaseState(TypedDict, total=False):
@@ -93,10 +124,13 @@ def evaluate_rules(state: CaseState) -> CaseState:
             )
         )
         previous_status = application.status
+        ladder = ROUTE_STAGES.get(
+            application.workflow_route, ROUTE_STAGES[WorkflowRoute.SCRUTINY_ONLY]
+        )
+        # If every scrutiny check passed automatically, move straight to the next stage in the route
+        # (EVC for multi-stage routes, or Ready for Decision for scrutiny-only).
         application.status = (
-            ApplicationStatus.READY_FOR_DECISION
-            if all(s in CLEAN for s in statuses)
-            else ApplicationStatus.NEEDS_REVIEW
+            ladder[1] if all(s in CLEAN for s in statuses) else ApplicationStatus.NEEDS_REVIEW
         )
         round_no = state.get("round", 0) + 1
         record_event(
@@ -178,6 +212,30 @@ def finalize(state: CaseState) -> CaseState:
     return {}
 
 
+def transition_stage(state: CaseState) -> CaseState:
+    """Advance to the next committee stage or revert to the previous stage with mandatory reason."""
+    event = state["event"]
+    direction = event["type"]  # "advance_stage" | "revert_stage"
+    with SessionLocal() as db:
+        application = _application(db, state)
+        prev_stage, next_stage = stage_neighbors(application)
+        target = next_stage if direction == "advance_stage" else prev_stage
+        if target is not None:
+            previous = application.status
+            application.status = target
+            record_event(
+                db,
+                "stage_advanced" if direction == "advance_stage" else "stage_reverted",
+                application_id=application.id,
+                actor_id=uuid.UUID(event["actor_id"]),
+                from_status=previous,
+                to_status=target,
+                reason=event.get("reason", ""),
+            )
+            db.commit()
+    return {}
+
+
 # --- Routing -------------------------------------------------------------------------------
 
 
@@ -187,12 +245,20 @@ def after_extraction(state: CaseState) -> Literal["wait_for_extraction", "evalua
 
 def after_review(
     state: CaseState,
-) -> Literal["finalize", "request_clarification", "wait_for_extraction", "human_review"]:
+) -> Literal[
+    "finalize",
+    "request_clarification",
+    "wait_for_extraction",
+    "transition_stage",
+    "human_review",
+]:
     match state["event"].get("type"):
         case "decide":
             return "finalize"
         case "request_clarification":
             return "request_clarification"
+        case "advance_stage" | "revert_stage":
+            return "transition_stage"
         case "reevaluate" | "documents_changed":
             return "wait_for_extraction"
         case _:  # anything else (e.g. a stray event) keeps waiting for the reviewer
@@ -210,6 +276,7 @@ def build() -> StateGraph:
     g.add_node("wait_for_extraction", wait_for_extraction)
     g.add_node("evaluate", evaluate_rules)
     g.add_node("human_review", human_review)
+    g.add_node("transition_stage", transition_stage)
     g.add_node("request_clarification", request_clarification)
     g.add_node("await_institution", await_institution)
     g.add_node("finalize", finalize)
@@ -218,6 +285,7 @@ def build() -> StateGraph:
     g.add_conditional_edges("wait_for_extraction", after_extraction)
     g.add_edge("evaluate", "human_review")
     g.add_conditional_edges("human_review", after_review)
+    g.add_edge("transition_stage", "human_review")
     g.add_edge("request_clarification", "await_institution")
     g.add_conditional_edges("await_institution", after_institution)
     g.add_edge("finalize", END)

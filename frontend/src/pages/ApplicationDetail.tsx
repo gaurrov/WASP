@@ -5,6 +5,7 @@ import { Link, useParams } from "react-router";
 import {
   EDITABLE,
   deleteDocument,
+  fetchAIBrief,
   fetchAlerts,
   fetchApplication,
   fetchWorkflow,
@@ -95,6 +96,11 @@ export default function ApplicationDetail() {
   const submit = useMutation({
     mutationFn: () => submitApplication(id),
     onSuccess: refresh,
+    onError: (e) => setError(e.message),
+  });
+
+  const aiBrief = useMutation({
+    mutationFn: () => fetchAIBrief(id),
     onError: (e) => setError(e.message),
   });
 
@@ -190,6 +196,44 @@ export default function ApplicationDetail() {
           )}
 
           {app.status !== "draft" && <FindingsPanel app={app} workflow={workflow} />}
+
+          {!isInstitution && app.status !== "draft" && (
+            <Panel
+              title="Reviewer brief"
+              actions={
+                <Button size="sm" disabled={aiBrief.isPending} onClick={() => aiBrief.mutate()}>
+                  {aiBrief.isPending ? "Generating…" : aiBrief.data ? "Regenerate" : "Generate brief"}
+                </Button>
+              }
+            >
+              {aiBrief.data ? (
+                <div className="space-y-4 px-5 py-4 text-sm">
+                  <div>
+                    <div className="mb-1 font-medium">Summary of open findings</div>
+                    <pre className="rounded-[var(--radius-control)] border bg-paper p-3 font-sans text-[13px] whitespace-pre-wrap">
+                      {aiBrief.data.reviewer_brief}
+                    </pre>
+                  </div>
+                  {aiBrief.data.clarification_draft && (
+                    <div>
+                      <div className="mb-1 font-medium">Draft clarification notice</div>
+                      <pre className="rounded-[var(--radius-control)] border bg-paper p-3 font-sans text-[13px] whitespace-pre-wrap">
+                        {aiBrief.data.clarification_draft}
+                      </pre>
+                    </div>
+                  )}
+                  <p className="text-[13px] text-muted">
+                    A draft to help you read the case. It changes nothing; your review and decision do.
+                  </p>
+                </div>
+              ) : (
+                <p className="px-5 py-4 text-sm text-muted">
+                  Summarise the open findings and draft a clarification notice. Uses the local language
+                  model when one is configured, and the findings alone otherwise.
+                </p>
+              )}
+            </Panel>
+          )}
 
           <Panel
             title="Documents"
