@@ -265,22 +265,42 @@ def building_certificate() -> tuple[bytes, dict]:
     return doc.tobytes(), expected
 
 
-def land_document() -> tuple[bytes, dict]:
+def land_document(lease_expiry: date | None = None) -> tuple[bytes, dict]:
     doc = pymupdf.open()
     p = Page(doc)
-    p.center("SALE DEED", 16, gap=20)
-    p.text("Registered at Sub-Registrar Office, Sholinganallur", 11)
-    p.text("Date of Registration: 17 March 2008", 11)
-    p.text("Document No: 2214/2008", 11, gap=16)
-    p.text(f"In favour of: {TRUST}", 11)
-    p.text("Survey No: 214/3B, Sholinganallur Village", 11)
-    p.text("Total Land Area: 12.5 acres", 11, gap=16)
-    p.text("The vendor hereby conveys the said land absolutely to the purchaser.", 11)
+    if lease_expiry is None:
+        p.center("SALE DEED", 16, gap=20)
+        p.text("Registered at Sub-Registrar Office, Sholinganallur", 11)
+        p.text("Date of Registration: 17 March 2008", 11)
+        p.text("Document No: 2214/2008", 11, gap=16)
+        p.text(f"In favour of: {TRUST}", 11)
+        p.text("Survey No: 214/3B, Sholinganallur Village", 11)
+        p.text("Total Land Area: 12.5 acres", 11, gap=16)
+        p.text("The vendor hereby conveys the said land absolutely to the purchaser.", 11)
+        expected = {
+            "document_date": "2008-03-17",
+            "owner_name": TRUST,
+            "survey_number": "214/3B",
+            "area_acres": 12.5,
+            "tenure": "sale",
+        }
+        return doc.tobytes(), expected
+    start = date(lease_expiry.year - 30, lease_expiry.month, min(lease_expiry.day, 28))
+    p.center("LEASE DEED", 16, gap=20)
+    p.text("Lessor: Sample Land Owners Ltd", 11)
+    p.text(f"Lessee: {TRUST}", 11)
+    p.text("Survey No: 214/3B, Sholinganallur Village", 11, gap=16)
+    p.text("Total Land Area: 4 acres", 11)
+    p.text(f"Lease Commencement: {start:%d/%m/%Y}", 11, gap=16)
+    p.text(f"Lease Expiry: {lease_expiry:%d/%m/%Y}", 11)
     expected = {
-        "document_date": "2008-03-17",
         "owner_name": TRUST,
         "survey_number": "214/3B",
-        "area_acres": 12.5,
+        "area_acres": 4,
+        "tenure": "lease",
+        "lessor": "Sample Land Owners Ltd",
+        "lease_start": start.isoformat(),
+        "lease_expiry": lease_expiry.isoformat(),
     }
     return doc.tobytes(), expected
 

@@ -14,6 +14,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
+from app.lease import assess, lease_facts, rule_params
 from app.milestones import day_end, stage_milestones, template_for
 from app.models import Application, Document, ExtractedFact, WorkflowEvent
 from app.models.enums import ApplicationStatus, MilestoneStatus, Severity
@@ -104,6 +105,83 @@ def certificate_expiry(db: Session, app: Application, now: datetime) -> list[Obl
             )
         )
     return obligations
+
+
+LEASE_SEVERITY = {
+    "within_365": Severity.LOW,
+    "within_180": Severity.MEDIUM,
+    "within_90": Severity.HIGH,
+    "breached": Severity.CRITICAL,
+}
+
+
+def lease_cliff(db: Session, app: Application, now: datetime) -> list[Obligation]:
+    """Leased land whose last safe admission date is inside a warning window or past. A lease
+    that can't be read keeps a review alert open rather than letting the old one clear."""
+    status = assess(
+        app.declared.get("programme"),
+        lease_facts(db, [app.id]).get(app.id, {}),
+        rule_params(db),
+        now.date(),
+        get_settings().low_confidence_threshold,
+    )
+    if status is None or status.tier in ("unknown", "ok"):
+        return []
+    fact = status.expiry_fact or status.tenure_fact
+    if status.tier not in LEASE_SEVERITY:  # unreadable or unknown_course: a person must check it
+        return [
+            Obligation(
+                dedup_key=f"lease-cliff:{app.id}:unreadable",
+                institution_id=app.institution_id,
+                application_id=app.id,
+                alert_type="lease_cliff",
+                audience="institution",
+                severity=Severity.MEDIUM,
+                title="Leased land: the lease could not be read reliably",
+                message=(
+                    f"{status.note} Upload a readable lease deed to this application. "
+                    "The course length is a provisional working table."
+                ),
+                due_at=_start_of_day(now.date()),
+                details={
+                    "document_id": str(fact.document_id),
+                    "fact_id": str(fact.id),
+                    "tier": status.tier,
+                    "provisional": True,
+                },
+            )
+        ]
+    cliff = status.t_cliff
+    when = "has passed" if status.tier == "breached" else f"is {status.days_remaining} days away"
+    return [
+        Obligation(
+            dedup_key=f"lease-cliff:{app.id}:{status.tier}",
+            institution_id=app.institution_id,
+            application_id=app.id,
+            alert_type="lease_cliff",
+            audience="institution",
+            severity=LEASE_SEVERITY[status.tier],
+            title=f"Leased land: last safe admission {cliff:%d %b %Y} {when}",
+            message=(
+                f"The lease ends {status.lease_expiry:%d %b %Y}, too soon for a "
+                f"{status.course_years}-year course admitted after {cliff:%d %b %Y}. Upload a "
+                "renewed lease deed to this application. The alert closes automatically once a "
+                "document with a later expiry date is processed. The course length is a "
+                "provisional working table."
+            ),
+            due_at=_start_of_day(cliff),
+            details={
+                "document_id": str(fact.document_id),
+                "fact_id": str(fact.id),
+                "lease_expiry": status.lease_expiry.isoformat(),
+                "t_cliff": cliff.isoformat(),
+                "course_years": status.course_years,
+                "days_remaining": status.days_remaining,
+                "tier": status.tier,
+                "provisional": True,
+            },
+        )
+    ]
 
 
 def clarification_response(db: Session, app: Application, now: datetime) -> list[Obligation]:
@@ -295,6 +373,7 @@ def evc_visit_upcoming(db: Session, app: Application, now: datetime) -> list[Obl
 
 DETECTORS = [
     certificate_expiry,
+    lease_cliff,
     clarification_response,
     review_sla,
     committee_stage_sla,

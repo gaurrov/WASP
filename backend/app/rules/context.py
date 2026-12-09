@@ -6,6 +6,10 @@ from app.models import Application, Document, ExtractedFact
 from app.models.enums import DocumentType, FindingStatus
 
 
+def academic_year_start(academic_year: str) -> date:
+    return date(int(academic_year[:4]), 7, 1)
+
+
 @dataclass
 class EvalContext:
     """Everything an evaluator may look at. Evaluators are pure functions of this context."""

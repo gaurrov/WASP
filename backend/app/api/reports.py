@@ -446,3 +446,15 @@ def audit_log(
     return AuditPage(
         items=items, total=total or 0, limit=limit, offset=offset, event_types=list(types)
     )
+
+
+@router.get("/lease-risk")
+def lease_risk(user: Staff, db: DB, filters: FilterParams) -> list[dict[str, Any]]:
+    return reports.lease_rows(db, user, filters)
+
+
+@router.get("/lease-risk.csv")
+def lease_risk_csv(user: Staff, db: DB, filters: FilterParams) -> StreamingResponse:
+    rows = reports.lease_rows(db, user, filters)
+    table = [[row[c] for c in reports.LEASE_COLUMNS] for row in rows]
+    return download(db, user, "lease-risk", reports.LEASE_COLUMNS, table, filters.recorded())

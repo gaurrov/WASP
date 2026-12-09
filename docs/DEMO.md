@@ -67,6 +67,7 @@ officer, who only ever sees cases at an EVC or SAC/SHC stage). Have `data/synthe
 | 11 | 5:45 | Admin | **Alerts** → *Check as of* a date 40 days ahead → **Run monitoring now**. | "Fast-forward 40 days: the NOC has expired, the alert is critical and escalated." |
 | 12 | 6:10 | Institution | Alert → **Upload renewal** → `fire_noc_renewed.pdf`. Show it moved to *Resolved*. | "A renewed certificate closes the alert by itself. Nobody ticks a box; the data proves it." |
 | 13 | 6:35 | Reviewer | Scroll to the **Audit trail**. | "Every upload, extraction, rule run, review, decision and alert, with who and when." |
+| 14 | 6:55 | Reviewer | **Reports** → **Land lease risk**. Point at the case on leased land, its last safe admission date and the *within 180 days* tag. Then open the case's validity panel. | "The campus is leased, so the lease has to outlast the course. This is the last date a student can be admitted and still finish inside it. The rule is a draft: its course lengths are a working table, not yet checked against the handbook." |
 
 ### Optional: routing and queues (~2 min, after step 3)
 

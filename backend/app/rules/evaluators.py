@@ -11,14 +11,16 @@ from collections.abc import Callable
 from datetime import date
 from difflib import SequenceMatcher
 
+from app.lease import LEASE_FIELDS, assess, best_by_name
 from app.models.enums import DocumentType, FindingStatus
-from app.rules.context import EvalContext, Result
+from app.rules.context import EvalContext, Result, academic_year_start
 
 Evaluator = Callable[[EvalContext, dict], Result]
 EVALUATORS: dict[str, Evaluator] = {}
 
 PASS, FAIL = FindingStatus.PASS, FindingStatus.FAIL
 REVIEW, UNKNOWN = FindingStatus.NEEDS_REVIEW, FindingStatus.UNABLE_TO_DETERMINE
+NOT_APPLICABLE = FindingStatus.NOT_APPLICABLE
 
 TITLES = re.compile(r"\b(dr|mr|ms|mrs|prof|shri|smt)\b\.?", re.IGNORECASE)
 QUALIFICATION_DEGREES = {
@@ -267,3 +269,40 @@ def certificate_validity(ctx: EvalContext, params: dict) -> Result:
             details,
         )
     return Result(PASS, f"{label} is valid until {valid_until:%d %b %Y}.", [fact], details)
+
+
+@evaluator
+def lease_covers_course_duration(ctx: EvalContext, params: dict) -> Result:
+    if not ctx.documents_of(DocumentType.LAND_DOCUMENT):
+        return Result(UNKNOWN, "No land document submitted.")
+    facts = best_by_name(
+        f for n in LEASE_FIELDS for f in ctx.facts_named(n, DocumentType.LAND_DOCUMENT)
+    )
+    programme = ctx.application.declared.get("programme")
+    status = assess(programme, facts, params, ctx.today, ctx.low_confidence_threshold)
+    if status is None:
+        owned = "The land is owned, so no lease needs to cover the course."
+        return Result(NOT_APPLICABLE, owned, [facts["tenure"]])
+    evidence = [f for f in (status.expiry_fact, status.tenure_fact) if f is not None]
+    if status.tier == "unknown":
+        return Result(UNKNOWN, status.note, evidence)
+    if status.tier in ("unreadable", "unknown_course"):
+        return Result(REVIEW, status.note, evidence)
+    admission = academic_year_start(ctx.application.academic_year)
+    details = {
+        "lease_expiry": status.lease_expiry.isoformat(),
+        "course_years": status.course_years,
+        "programme": programme,
+        "t_cliff": status.t_cliff.isoformat(),
+        "admission_date": admission.isoformat(),
+        "tier": status.tier,
+        "days_to_cliff": status.days_remaining,
+    }
+    if status.t_cliff >= admission:
+        return Result(PASS, status.note, evidence, details)
+    return Result(
+        FAIL,
+        f"{status.note} The admission date {admission:%d %b %Y} is too late.",
+        evidence,
+        details,
+    )

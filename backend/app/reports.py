@@ -17,10 +17,13 @@ from typing import Any
 from sqlalchemy import Select, func, select
 from sqlalchemy.orm import Session
 
+from app.config import get_settings
+from app.lease import assess, lease_facts, rule_params
 from app.models import (
     Alert,
     Application,
     CaseMilestone,
+    Document,
     Institution,
     NotificationDelivery,
     User,
@@ -29,6 +32,7 @@ from app.models import (
 from app.models.enums import (
     ApplicationStatus,
     DeliveryStatus,
+    DocumentType,
     MilestoneStatus,
     UserRole,
     WorkflowRoute,
@@ -368,3 +372,58 @@ def delivery_failures(db: Session) -> dict[str, int]:
         ).all()
     )
     return {s.value: counts.get(s, 0) for s in (DeliveryStatus.FAILED, DeliveryStatus.DEAD)}
+
+
+LEASE_COLUMNS = [
+    "reference",
+    "institution",
+    "aicte_id",
+    "programme",
+    "lease_expiry",
+    "course_years",
+    "last_safe_admission",
+    "days_remaining",
+    "tier",
+]
+
+
+def lease_rows(db: Session, user: User, filters: Filters) -> list[dict[str, Any]]:
+    """Cases on leased land, unreadable or nearest the cliff first."""
+    query = case_query(user, filters).order_by(Application.created_at, Application.id)
+    found = list(db.execute(query.limit(MAX_ROWS)))
+    with_land = set(
+        db.scalars(
+            select(Document.application_id).where(
+                Document.application_id.in_([a.id for a, _ in found]),
+                Document.is_current,
+                Document.doc_type == DocumentType.LAND_DOCUMENT,
+            )
+        )
+    )
+    found = [(a, i) for a, i in found if a.id in with_land]
+    facts = lease_facts(db, [a.id for a, _ in found])
+    params = rule_params(db)
+    today = datetime.now(UTC).date()
+    threshold = get_settings().low_confidence_threshold
+    rows = []
+    for application, institution in found:
+        programme = application.declared.get("programme")
+        status = assess(programme, facts.get(application.id, {}), params, today, threshold)
+        if status is None:
+            continue
+        rows.append(
+            {
+                "application_id": str(application.id),
+                "reference": case_reference(application),
+                "institution": institution.name,
+                "aicte_id": institution.aicte_id,
+                "programme": programme,
+                "lease_expiry": status.lease_expiry,
+                "course_years": status.course_years,
+                "last_safe_admission": status.t_cliff,
+                "days_remaining": status.days_remaining,
+                "tier": status.tier,
+            }
+        )
+    rows.sort(key=lambda r: (r["days_remaining"] is not None, r["days_remaining"] or 0))
+    return rows

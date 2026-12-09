@@ -1,5 +1,6 @@
 from datetime import UTC, date, datetime, timedelta
 
+import pymupdf
 import pytest
 
 from app import synthetic
@@ -7,6 +8,7 @@ from app.config import get_settings
 from app.models.enums import UserRole
 from tests.conftest import auth_headers
 from tests.test_applications import upload
+from tests.test_lease import lease_expiry_for, submit_leased_case
 from tests.test_workflow import case, get, post  # noqa: F401  (case is a fixture)
 
 TODAY = datetime.now(UTC).replace(hour=12, minute=0, second=0, microsecond=0)
@@ -173,3 +175,69 @@ def test_simulated_time_is_dev_only(client, admin, monkeypatch):
     res = post(client, admin, "monitoring/scan", {"as_of": TODAY.isoformat()})
     assert res.status_code == 403
     assert post(client, admin, "monitoring/scan", {}).status_code == 200
+
+
+def lease_alerts(client, user) -> list[dict]:
+    return [a for a in alerts(client, user, status="all") if a["alert_type"] == "lease_cliff"]
+
+
+def test_lease_cliff_steps_up_through_the_windows(client, make_user, admin):
+    institution, _ = submit_leased_case(client, make_user, 150)
+    (first,) = lease_alerts(client, institution)  # raised on submit, 150 days before the cliff
+    assert first["severity"] == "medium" and first["details"]["tier"] == "within_180"
+
+    scan(client, admin, days_from_now=75)
+    open_now = [a for a in lease_alerts(client, institution) if a["status"] != "resolved"]
+    assert [(a["severity"], a["details"]["tier"]) for a in open_now] == [("high", "within_90")]
+    superseded = next(a for a in lease_alerts(client, institution) if a["id"] == first["id"])
+    assert superseded["status"] == "resolved"
+
+    scan(client, admin, days_from_now=160)  # the last safe admission date has passed
+    open_now = [a for a in lease_alerts(client, institution) if a["status"] != "resolved"]
+    assert [a["severity"] for a in open_now] == ["critical"]
+
+
+def test_renewed_lease_resolves_the_cliff_alert(client, make_user):
+    institution, app_id = submit_leased_case(client, make_user, 150)
+    alert = lease_alerts(client, institution)[0]
+    renewed = synthetic.land_document(lease_expiry_for(700))[0]
+    res = upload(
+        client,
+        institution,
+        app_id,
+        renewed,
+        doc_type="land_document",
+        filename="lease_renewed.pdf",
+        replaces_id=alert["details"]["document_id"],
+    )
+    assert res.status_code == 201, res.text
+    (resolved,) = lease_alerts(client, institution)
+    assert resolved["status"] == "resolved"
+
+
+def garbled_lease_deed() -> bytes:
+    doc = pymupdf.open()
+    page = doc.new_page()
+    page.insert_text((72, 72), "LEASE DEED", fontsize=16)
+    page.insert_text((72, 110), "Lessee: ABC Educational Trust", fontsize=11)
+    page.insert_text((72, 130), "Lease Expiry: 31/13/2031", fontsize=11)
+    return doc.tobytes()
+
+
+def test_unreadable_renewal_keeps_a_lease_alert_open(client, make_user):
+    institution, app_id = submit_leased_case(client, make_user, 150)
+    alert = lease_alerts(client, institution)[0]
+    assert alert["details"]["provisional"] is True
+    res = upload(
+        client,
+        institution,
+        app_id,
+        garbled_lease_deed(),
+        doc_type="land_document",
+        filename="lease_unreadable.pdf",
+        replaces_id=alert["details"]["document_id"],
+    )
+    assert res.status_code == 201, res.text
+    open_now = [a for a in lease_alerts(client, institution) if a["status"] != "resolved"]
+    assert [a["details"]["tier"] for a in open_now] == ["unreadable"]  # never silently cleared
+    assert open_now[0]["severity"] == "medium"

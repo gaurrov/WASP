@@ -167,7 +167,7 @@ export default function ApplicationDetail() {
   const renewalDocIds = new Set(
     isInstitution
       ? (appAlerts ?? [])
-          .filter((a) => a.alert_type === "certificate_expiry")
+          .filter((a) => ["certificate_expiry", "lease_cliff"].includes(a.alert_type))
           .map((a) => String(a.details.document_id))
       : [],
   );
