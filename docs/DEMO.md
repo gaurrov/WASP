@@ -93,6 +93,14 @@ Seed a case at the EVC stage: create an *Increase in intake* application (it rou
 
 If a case is held by someone, only they or an administrator can act on it; anyone else is told who holds it.
 
+### Optional: the public portal and reports (~3 min)
+
+| Window | Do | Say |
+|---|---|---|
+| Logged out (a private window) | Open `/verify` (the login page links to it). Search *ABC*, open the institution. | "A student or parent can check an approval without an account. They see the name, AICTE ID, place, programme, year and the date. Nothing else: no findings, no documents, no names of reviewers. Only institutions with an approved application appear." |
+| Logged out | **Track an application**: the reference from the case file (for example `EoA/2026-27/2944A6`) and `1-DEMO-0001`. Then try a wrong ID. | "An applicant sees only the step reached. A wrong pair gets the same answer as an unknown case, so references can't be guessed. The page says it is demonstration data." |
+| Admin | **Reports**: filter by state, download **Applications (CSV)**, open it. Scroll to the **Audit log** and find the `report exported` event. | "Exports are spreadsheets that can't run formulas, and every export is itself in the audit trail with who took it and how many rows. The state filter is how another regional office would start." |
+
 ### Optional: notifications, the journey and the next action (~3 min)
 
 Use the committee case above, with the visit scheduled for a few days ahead.
@@ -101,16 +109,34 @@ Use the committee case above, with the visit scheduled for a few days ahead.
 |---|---|---|
 | Institution | Open the case: **Where this case is** (the journey), **What happens next** ("Get ready for the visit on ..."), **Document validity**. The bell shows unread messages; open **Notifications**. | "Where is it, who holds it, what must happen next and by when, in one glance. The institution is told the date, never the panel's names or the recommendation." |
 | Reviewer or committee officer | **Overview**: **Pending tasks** by urgency, with what you are waiting on others for. | "Fewer manual follow-ups: the system says what is overdue and who has it." |
-| Admin | **Notifications > Delivery**: sent count and the dev mailbox preview. Press **Simulate a mailbox outage**, then assign or claim a case, watch the message go to *Retrying* and then *Gave up* (set `WASP_NOTIFY_BACKOFF_SECONDS=1` to see it in seconds). **Restore the mailbox**, press **Retry now**. | "A message is never lost: it retries with growing waits, gives up visibly, and an administrator can send it again. The same alert never notifies someone twice." |
+| Admin | **Notifications > Delivery**: sent count and the dev mailbox preview. Press **Simulate a mailbox outage**, then assign or claim a case, and on the failed row press **Try now (dev)** until it reads *Gave up* (five attempts; the button exists only in dev). **Restore the mailbox**, press **Retry now**. | "A message is never lost: it retries with growing waits, gives up visibly, and an administrator can send it again. The same alert never notifies someone twice." |
 | Admin | **Alerts**, scan with a date a fortnight ahead. | "The overdue milestone alert reaches the committee officer, and the escalation reaches the administrator as a notification." |
 
 `python -m app.demo preflight` reports the outbox backlog and any dead deliveries.
+
+### Second run sheet: the expert-visit story (~4 min)
+
+`python -m app.demo load --story committee --stage visit_booked` sets this up: a 300-seat
+extension, routed to the expert visit by rule, claimed by the committee officer, with the visit
+**booked for today** so it can truthfully be recorded as done today. (A visit can't be recorded
+as done before the day it was booked for; if you book a later day, use **Reschedule** first.)
+
+| Window | Do | Say |
+|---|---|---|
+| Institution | Open the case. | "Nobody chose the route: the intake of 300 triggered the expert visit rule, marked provisional. The institution is told the date." |
+| Committee officer | **Visit completed**, upload a PDF report, **Recommendation**, then **Advance**. | "Four milestones, each in the audit trail. The recommendation is advice only." |
+| Reviewer | Open the case, **EVC recommendation (advisory)**, approve. | "The decision is still a reviewer's." |
+| Institution | **Notifications**: "Your application was approved". | "Told, and the email is in the dev mailbox." |
+| Logged out | `/verify`, search *ABC*. | "And the public can see the approval." |
+
+`python -m app.demo rehearse --times 3` runs both stories, asserting each step (the second adds
+about 8 seconds).
 
 ## 4. If something goes wrong
 
 | Problem | Recovery (in the backend container) |
 |---|---|
-| A step misbehaves | `python -m app.demo load --stage <next stage>` and continue from there. Stages: `draft`, `submitted`, `clarification`, `resubmitted`, `approved`, `renewed`. |
+| A step misbehaves | `python -m app.demo load --stage <next stage>` and continue from there. Stages: `draft`, `submitted`, `clarification`, `resubmitted`, `approved`, `renewed`. For the committee story: `load --story committee --stage <intake, scrutiny, claimed, visit_booked, milestones, advanced, approved, public>`. |
 | Not sure what's down | `python -m app.demo preflight` |
 | Documents stuck "extracting…" | `docker compose restart worker` (tasks are redelivered safely) |
 | Browser shows stale state | Refresh; the API is the source of truth |

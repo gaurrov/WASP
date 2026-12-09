@@ -189,6 +189,8 @@ WASP/
 | `milestones.py` + `stages.yaml` | Committee stage templates (EVC: visit scheduled, visit completed, report uploaded, recommendation; SAC/SHC: hearing scheduled, hearing held, recommendation) and the one place milestones are opened or voided (`ensure_stage_milestones`). Entering a stage opens a new round; leaving early voids what was open. Templates are versioned and provisional, and a new stage needs no API change | `ensure_stage_milestones()`, `missing_milestones()` |
 | `journey.py` | Where a case is, who holds it, what happens next and by when, all computed from status, audit events, milestones, findings and documents (nothing stored twice): `next_action()` (phrased for the viewer; an institution never hears about staffing), `build_journey()`, `pending_tasks()` (overdue, due this week, later, waiting on others). Admins act only on cases they hold themselves | `next_action()`, `build_journey()`, `pending_tasks()` |
 | `validity.py` | Certificate validity per current document. A missing, unparseable or low-confidence date is `unreadable`, never `valid` | `document_validity()` |
+| `public.py` + `ratelimit.py` | What the public may learn (allow-listed fields only, approved institutions only, coarse tracking stage) and the per-IP fixed-window rate limit (Redis, injectable store, fails open) | `search_institutions()`, `track()`, `public_rate_limit` |
+| `reports.py` + `regions.py` | CSV exports (UTF-8 with BOM, fixed columns, cells starting with `=`, `+`, `-`, `@` get a leading quote), the summary behind the Reports page, and the state filter | `csv_stream()`, `average_days_per_stage()`, `in_state()` |
 | `seed.py` | Idempotent bootstrap: bucket, demo users, rules sync, checkpoint tables | `python -m app.seed` |
 | `synthetic.py` | Deterministic synthetic document set with ground truth and planted issues (scans use seeded noise, so OCR results are reproducible) | `python -m app.synthetic` |
 
@@ -198,7 +200,7 @@ WASP/
 |---|---|
 | `core.py` | `notify()` writes one in-app notification per recipient plus an outbox row per email channel, in the caller's transaction. The `dedupe_key` (which includes the recipient) is unique, so repeats are no-ops. `resolve_recipients()`: institution users; the holder, else the role pool; admins for escalations. Nobody to tell records `notification_skipped` (listed on the admin Delivery tab). A commit that queued mail enqueues delivery |
 | `channels.py` | `DevMailbox` (default; nothing leaves the machine, the rendered email is kept on the delivery row) and `Smtp` (stdlib, used only when `WASP_SMTP_HOST` is set). Dev-only outage switch for demonstrating retries |
-| `delivery.py` | `deliver_pending()`: `FOR UPDATE SKIP LOCKED`, exponential backoff, `dead` after `WASP_NOTIFY_MAX_ATTEMPTS`, each outcome audited; `retry_delivery()` |
+| `delivery.py` | `deliver_pending()`: `FOR UPDATE SKIP LOCKED`, exponential backoff, `dead` after `WASP_NOTIFY_MAX_ATTEMPTS`, each outcome audited; `retry_delivery()`; `attempt_now()` (dev only: one counted attempt without waiting, so *Gave up* can be shown in seconds) |
 | `producers.py` | What is said and to whom: alert raised, overdue, escalated, reopened; acknowledgement on submit; resubmission; clarification; stage entered or sent back; assignment; milestone recorded; decision |
 | `tasks.py` | Celery task `app.notifications.deliver_pending` (queue `monitoring`, run by beat) |
 
@@ -227,7 +229,9 @@ not visible is a **404** (not 403) so existence isn't leaked.
 | `queues.py` | role-specific queues, claim / assign / unassign, staff picker |
 | `milestones.py` | committee milestones: list, and record the next one in order (JSON, or a PDF for the visit report) |
 | `journey.py` | next action, journey, pending tasks and document validity (read-only views) |
-| `notifications.py` | the caller's notifications, and the admin outbox, retry and dev-mailbox outage switch |
+| `notifications.py` | the caller's notifications, and the admin outbox, retry, dev-only early attempt and dev-mailbox outage switch |
+| `public.py` | **No sign-in.** Institution lookup, case tracking by reference and AICTE ID, approved-institution counts. Explicit response models, rate limited |
+| `reports.py` | Staff CSV exports (each audited as `report_exported`), the summary, and the admin audit log |
 
 #### `models/` — persistence (SQLAlchemy 2, Alembic migrations in `backend/alembic/`)
 
@@ -316,12 +320,15 @@ expiry alert points at** (recorded as `compliance_document_updated`); processing
 | File | Does |
 |---|---|
 | `scenario.py` | The demo story as asserted stages (`draft → submitted → clarification → resubmitted → approved → renewed`), driven through the real HTTP API and worker |
+| `committee.py` | The second story, run after the first: a 300-seat extension whose route is derived as expert visit, claimed by the committee officer, four milestones, advance, approval, notification delivered, and a logged-out lookup that finds the institution (`intake → scrutiny → claimed → visit_booked → milestones → advanced → approved → public`) |
 | `client.py` | Minimal API client (per-role login) and polling helper |
 | `ops.py` | `reset` (dev only; keeps users, rules, handbooks), `preflight` (API, migrations, Redis, S3, worker queues, beat heartbeat, OCR, embedding model **offline**, accounts, rules, handbook, demo files), `prefetch`, `metrics` |
 | `__main__.py` | CLI: `python -m app.demo {prefetch,preflight,reset,load,rehearse,metrics}` |
 
-`rehearse --times N` resets and runs the whole story N times, failing loudly at the first
-unexpected result; `load --stage S` recovers a live demo at any point.
+`rehearse --times N` resets and runs both stories N times, failing loudly at the first
+unexpected result; `load --stage S` recovers a live demo at any point, and
+`load --story committee --stage visit_booked` sets up the expert-visit demo (the visit is booked
+for today, so it can truthfully be recorded as done today).
 
 **To add a monitored obligation:** write a detector `(db, application, now) -> list[Obligation]`
 in `obligations.py`, add it to `DETECTORS`, give it a stable `dedup_key`, and add a test.
@@ -415,6 +422,36 @@ erDiagram
 
 ---
 
+### Regions
+
+`users.region` (a state name) is the hook for other AICTE regional offices. It is a default
+filter, not a restriction: the work queue, analytics and reports accept `?state=`, the Reports
+page starts on the signed-in user's own region, and staff can always widen it to every state.
+To add a regional office, set `region` on its staff. No code changes. The demo seeds
+`reviewer@wasp.dev` and `committee@wasp.dev` in Tamil Nadu.
+
+### How to add a new process
+
+A "process" is an application type with its own documents, route and stages. Each step is
+configuration, with a test:
+
+1. **Application type and checklist.** Add an `ApplicationType` in `backend/app/checklists.py`
+   (its code, label and required documents). Reuse existing `DocumentType`s where you can.
+2. **Routing entry.** Add an entry in `backend/app/routing.yaml` (new `code`, `version: 1`,
+   `applies_to.application_type`, `route`, `reason`, and a `norm_note` saying the mapping is
+   illustrative until verified). To change an existing entry add `version: 2`; never edit a
+   published version. Add a case to `tests/test_routing.py`.
+3. **Stage template.** If the route has a committee stage with its own steps, add (or version) a
+   template in `backend/app/stages.yaml`. Milestones, the API and the screens follow the template;
+   there is no API change.
+4. **Rules.** Decide which rules apply to the new type in `backend/app/rules/rules.yaml`
+   (`applies_to`). Add a new version of a rule rather than editing one.
+5. **Detector.** For a new deadline or validity obligation, write a detector in
+   `backend/app/monitoring/obligations.py` and add it to `DETECTORS`, with a stable `dedup_key`.
+6. **Words.** Add the type's short code to `TYPE_CODES` (`app/public.py` and `caseRef` in
+   `frontend/src/components/ui.tsx`) so its case reference reads well.
+7. **Check.** `python -m app.demo preflight`, the tests, and a new story if it is demonstrable.
+
 ## API reference
 
 All under `/api`; interactive docs at http://localhost:8000/docs. **I** = institution,
@@ -462,7 +499,16 @@ All under `/api`; interactive docs at http://localhost:8000/docs. **I** = instit
 | POST | `/notifications/{id}/read`, `/notifications/read-all` | any | Mark read (404 for someone else's) |
 | GET | `/notifications/outbox` | A | Delivery counts, failed and dead rows with errors, latest dev-mailbox emails, notifications with nobody to tell |
 | POST | `/notifications/deliveries/{id}/retry` | A | Put a failed or dead delivery back in the outbox |
+| POST | `/notifications/deliveries/{id}/attempt` | A | Dev only: try a retrying delivery now. Counts as an attempt, so five on a broken mailbox end in `dead` |
 | POST | `/notifications/dev-mailbox/outage` | A | Dev only: make the dev mailbox fail or recover |
+| GET | `/public/institutions?q=&state=&academic_year=&limit=&offset=` | — | Institutions with an approved application: name, AICTE ID, city, state, and per approval the type, programme, year and date. `limit` is capped at 50 |
+| GET | `/public/institutions/{aicte_id}` | — | One such institution (404 if unknown or nothing is approved) |
+| GET | `/public/track?reference=&aicte_id=` | — | The coarse step of a case (Received, Under scrutiny, With the committee, Awaiting decision, Decided) and the date. A wrong pair is the same 404 as an unknown case |
+| GET | `/public/stats` | — | Approved institutions by state (cacheable) |
+| GET | `/reports/applications.csv`, `/reports/alerts.csv` | R, C, A | CSV exports. Filters `status`, `route`, `state`, `date_from`, `date_to`. Committee officers get only the cases they can see. Each export is audited |
+| GET | `/reports/audit.csv?application_id=` | R, C, A | One case's audit trail as CSV (admins may omit the case for the whole log) |
+| GET | `/reports/summary` | R, C, A | Average days per stage, cases by route, overdue milestones, review-time breaches, failing notifications |
+| GET | `/reports/audit-log` | A | The audit trail, newest first, filtered by actor, case, event type and date, paged |
 | GET | `/applications/analytics` | R, C, A | Submitted applications by stage and route, pending ones by age, counts by state |
 | GET/POST | `/regulatory/sources` | R, A / A | List / upload a handbook edition |
 | POST | `/regulatory/sources/{id}/reingest` | A | Re-index |
@@ -525,6 +571,7 @@ provides dev defaults.
 | `WASP_NOTIFY_BACKOFF_SECONDS` / `_CAP_SECONDS` | `60` / `3600` | First retry delay, doubled each attempt, and its cap |
 | `WASP_NOTIFY_MAX_ATTEMPTS` | `5` | Then the delivery is `dead` until an admin retries it |
 | `WASP_NOTIFY_DELIVER_ON_COMMIT` | `true` | Enqueue delivery right after a commit that queued mail (tests turn it off) |
+| `WASP_PUBLIC_RATE_LIMIT_PER_MINUTE` | `60` | Requests per minute per client address for `/api/public/*`; beyond it, 429 with `Retry-After`. Counts live in Redis; if Redis is down the pages stay up |
 | `WASP_PUBLIC_BASE_URL` | `http://localhost:5173` | Prefix of the links inside emails |
 | `WASP_SMTP_HOST` / `_PORT` / `_USER` / `_PASSWORD` / `_FROM` / `_STARTTLS` | empty / `587` / empty / empty / `wasp@localhost` / `true` | Setting the host switches the email channel from the dev mailbox to SMTP |
 | `OMP_THREAD_LIMIT` | `1` (compose) | One Tesseract thread per worker process |
@@ -627,15 +674,17 @@ small PRs; keep `main` demo-able.
   list ↔ certificate) are the backstop; don't rely on the confidence threshold alone.
 - **Pattern-based extraction.** Works on the layouts it was written for; real documents vary. An
   LLM fallback for fields the patterns miss is planned once a provider is chosen.
-- **Single decision role.** Any reviewer can approve/reject; production needs a separate,
-  authorized approver role. The committee officer role cannot decide, and a committee stage can't
-  be advanced until its milestones are recorded.
+- **One kind of decider.** Any reviewer can approve or reject; production may want a separate
+  approver role. The committee officer cannot decide, and a committee stage can't be advanced
+  until its milestones are recorded.
 - **Routing is illustrative.** Which application types need an expert visit, and the intake
   threshold, are placeholders marked provisional until verified against the handbook.
 - **No real email provider.** Notifications are in-app and go to the dev mailbox. SMTP is wired
   (set `WASP_SMTP_HOST`) but untested against a real provider; there is no SMS or push.
-- **Still to build.** The public verification portal, CSV reports and the committee story in
-  `rehearse` (Sprints 6 and 7 of the plan).
+- **Public pages are demonstration data.** They show a disclaimer, and the rate limit uses the
+  socket address (behind a proxy, configure the proxy to pass the real client address through).
+- **Time travel leaves traces.** Simulated-date scans (dev) persist alerts; `rehearse` or
+  `load` resets them.
 - **Approved applications aren't re-evaluated** when a renewal is uploaded: monitoring clears the
   alert, but findings stay as they were at decision time.
 
