@@ -29,12 +29,9 @@ MONITORED = {
     ApplicationStatus.READY_FOR_DECISION,
     ApplicationStatus.APPROVED,
 }
-AWAITING_REVIEW = {
-    ApplicationStatus.NEEDS_REVIEW,
-    ApplicationStatus.EVC_REVIEW,
-    ApplicationStatus.SAC_SHC_REVIEW,
-    ApplicationStatus.READY_FOR_DECISION,
-}
+# Stages a reviewer owns. Committee stages have their own stage deadline (committee_stage_sla).
+AWAITING_REVIEW = {ApplicationStatus.NEEDS_REVIEW, ApplicationStatus.READY_FOR_DECISION}
+COMMITTEE_STAGES = {ApplicationStatus.EVC_REVIEW, ApplicationStatus.SAC_SHC_REVIEW}
 CERTIFICATE_LABELS = {"fire_noc": "Fire safety NOC"}
 
 
@@ -136,21 +133,10 @@ def clarification_response(db: Session, app: Application, now: datetime) -> list
     ]
 
 
-def review_sla(db: Session, app: Application, now: datetime) -> list[Obligation]:
-    """Applications waiting for a reviewer longer than the SLA (alerted 2 days before)."""
-    if app.status not in AWAITING_REVIEW:
-        return []
-    since = db.scalar(
-        select(WorkflowEvent.created_at)
-        .where(
-            WorkflowEvent.application_id == app.id,
-            WorkflowEvent.to_status.in_([s.value for s in AWAITING_REVIEW]),
-        )
-        .order_by(WorkflowEvent.created_at.desc())
-        .limit(1)
-    )
-    if since is None:
-        return []
+def _sla_obligation(
+    app: Application, since: datetime, now: datetime, audience: str, alert_type: str, label: str
+) -> list[Obligation]:
+    """The stage deadline, alerted two days before it falls due."""
     due = since + timedelta(days=get_settings().review_sla_days)
     if now < due - timedelta(days=2):
         return []
@@ -160,19 +146,66 @@ def review_sla(db: Session, app: Application, now: datetime) -> list[Obligation]
             dedup_key=f"review-sla:{app.id}:{since.isoformat()}",
             institution_id=app.institution_id,
             application_id=app.id,
-            alert_type="review_sla",
-            audience="reviewer",
+            alert_type=alert_type,
+            audience=audience,
             severity=Severity.HIGH if overdue else Severity.MEDIUM,
             title=(
-                f"Review overdue since {due:%d %b %Y}"
+                f"{label} overdue since {due:%d %b %Y}"
                 if overdue
-                else f"Review due by {due:%d %b %Y}"
+                else f"{label} due by {due:%d %b %Y}"
             ),
-            message="This application is waiting for a reviewer's decision or clarification.",
+            message=(
+                "This application is waiting for a reviewer's decision or clarification."
+                if audience == "reviewer"
+                else "This committee stage has been open longer than its target."
+            ),
             due_at=due,
             details={"waiting_since": since.isoformat()},
         )
     ]
+
+
+def _entered_at(db: Session, app: Application, statuses: list[str]) -> datetime | None:
+    return db.scalar(
+        select(WorkflowEvent.created_at)
+        .where(WorkflowEvent.application_id == app.id, WorkflowEvent.to_status.in_(statuses))
+        .order_by(WorkflowEvent.created_at.desc())
+        .limit(1)
+    )
+
+
+def review_sla(db: Session, app: Application, now: datetime) -> list[Obligation]:
+    """Applications waiting for a reviewer longer than the SLA. Reviewer-owned stages only: a
+    case held by the committee is the committee's alert (committee_stage_sla)."""
+    if app.status not in AWAITING_REVIEW:
+        return []
+    since = _entered_at(db, app, [s.value for s in AWAITING_REVIEW])
+    if since is None:
+        return []
+    return _sla_obligation(app, since, now, "reviewer", "review_sla", "Review")
+
+
+def committee_stage_sla(db: Session, app: Application, now: datetime) -> list[Obligation]:
+    """The committee officer's stage deadline, counted from entering the stage.
+
+    Milestones carry their own deadlines (milestone_due). While one of those is already due or
+    overdue it is the more specific alert, so the stage deadline stays quiet rather than
+    saying the same thing twice.
+    """
+    if app.status not in COMMITTEE_STAGES:
+        return []
+    since = _entered_at(db, app, [app.status.value])
+    if since is None:
+        return []
+    notice = timedelta(days=get_settings().milestone_notice_days)
+    for m in stage_milestones(db, app.id, app.status.value):
+        if (
+            m.status == MilestoneStatus.PENDING
+            and m.due_at is not None
+            and now >= m.due_at - notice
+        ):
+            return []
+    return _sla_obligation(app, since, now, "committee", "committee_stage_sla", "Committee stage")
 
 
 def milestone_due(db: Session, app: Application, now: datetime) -> list[Obligation]:
@@ -264,6 +297,7 @@ DETECTORS = [
     certificate_expiry,
     clarification_response,
     review_sla,
+    committee_stage_sla,
     milestone_due,
     evc_visit_upcoming,
 ]

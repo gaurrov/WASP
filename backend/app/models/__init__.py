@@ -3,6 +3,7 @@ from app.models.base import Base
 from app.models.compliance import Alert, Finding, ReviewDecision, WorkflowEvent
 from app.models.identity import Institution, User
 from app.models.milestone import CaseMilestone
+from app.models.notification import Notification, NotificationDelivery
 from app.models.regulatory import ComplianceRule, RegulatoryChunk, RegulatorySource
 
 __all__ = [
@@ -15,6 +16,8 @@ __all__ = [
     "ExtractedFact",
     "Finding",
     "Institution",
+    "Notification",
+    "NotificationDelivery",
     "RegulatoryChunk",
     "RegulatorySource",
     "ReviewDecision",

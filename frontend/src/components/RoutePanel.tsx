@@ -117,9 +117,11 @@ function Provenance({ routing }: { routing: RoutingInfo }) {
           Rule {routing.rule_code}, version {routing.version}
         </p>
       )}
-      {routing.overridden_by && (
+      {routing.overridden && (
         <p className="mt-2 rounded-[var(--radius-control)] border border-review/30 bg-review-soft px-3 py-2 text-[13px]">
-          Changed by {routing.overridden_by_name ?? "an administrator"}: {routing.override_reason}
+          {routing.overridden_by
+            ? `Changed by ${routing.overridden_by_name ?? "an administrator"}: ${routing.override_reason}`
+            : "AICTE changed this route during scrutiny."}
         </p>
       )}
     </>
@@ -138,7 +140,7 @@ export function RouteSummary({ app, canChange }: { app: ApplicationDetail; canCh
     onSuccess: () => {
       setOpen(false);
       setReason("");
-      for (const k of ["application", "workflow", "findings"]) {
+      for (const k of ["application", "workflow", "findings", "journey", "next-action"]) {
         queryClient.invalidateQueries({ queryKey: [k, app.id] });
       }
       queryClient.invalidateQueries({ queryKey: ["applications"] });

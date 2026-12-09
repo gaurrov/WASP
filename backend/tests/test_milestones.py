@@ -576,3 +576,112 @@ def test_the_visit_notice_stops_once_the_day_has_passed(client, world):
     assert alerts_of(client, inst, "evc_visit_upcoming", "open")
     scan(client, admin, days=10)
     assert alerts_of(client, inst, "evc_visit_upcoming", "open") == []
+
+
+# --- Fixes from the iteration 2 evaluation ------------------------------------------------
+
+
+def test_a_visit_cannot_be_scheduled_in_the_past(client, world):
+    app_id = case_at(client, world)
+    yesterday = (date.today() - timedelta(days=1)).isoformat()
+    past = {"visit_date": yesterday, "panel": ["A. Rao"]}
+    res = record_milestone(client, world["committee"], app_id, "visit_scheduled", body=past)
+    assert res.status_code == 422 and "past" in res.json()["detail"]
+    today = {"visit_date": date.today().isoformat(), "panel": ["A. Rao"]}
+    ok = record_milestone(client, world["committee"], app_id, "visit_scheduled", body=today)
+    assert ok.status_code == 201  # today is allowed
+    # Rescheduling is held to the same rule.
+    again = record_milestone(client, world["committee"], app_id, "visit_scheduled", body=past)
+    assert again.status_code == 422
+    # No milestone row changed.
+    assert current(client, world["committee"], app_id)[0]["data"]["date"] == today["visit_date"]
+
+
+def alert_types(app_id, audience=None):
+    with SessionLocal() as db:
+        from app.models import Alert
+
+        rows = db.scalars(select(Alert).where(Alert.application_id == app_id))
+        return {a.alert_type for a in rows if a.status.value != "resolved"}
+
+
+def scan_at(days: int, start: datetime | None = None) -> None:
+    from app.monitoring.scan import scan_all
+
+    with SessionLocal() as db:
+        scan_all(db, (start or datetime.now(UTC)) + timedelta(days=days))
+        db.commit()
+
+
+def test_the_review_sla_is_not_raised_for_committee_stages(client, world):
+    app_id = case_at(client, world)
+    scan_at(6)
+    types = alert_types(app_id)
+    assert "review_sla" not in types  # that is the reviewer's alert
+    assert "committee_stage_sla" in types
+    mine = get(client, world["committee"], "alerts")
+    assert [a["alert_type"] for a in mine] == ["committee_stage_sla"]
+    assert mine[0]["audience"] == "committee" and "Committee stage due by" in mine[0]["title"]
+    reviewer_alerts = [a["alert_type"] for a in get(client, world["reviewer"], "alerts")]
+    assert "review_sla" not in reviewer_alerts
+
+
+def test_a_milestone_deadline_replaces_the_stage_deadline_instead_of_duplicating_it(client, world):
+    app_id = case_at(client, world)
+    scan_at(6)
+    assert "committee_stage_sla" in alert_types(app_id)
+    scan_at(9)  # the visit milestone is now inside its notice window
+    types = alert_types(app_id)
+    assert "milestone_due" in types and "committee_stage_sla" not in types
+
+
+def test_the_reviewer_still_gets_the_sla_in_reviewer_stages(client, world):
+    app_id = create(client, world["inst"])
+    submit(client, world["inst"], app_id)
+    scan_at(6)
+    assert alert_types(app_id) >= {"review_sla"}
+    assert "committee_stage_sla" not in alert_types(app_id)
+
+
+def test_the_complete_flag_still_reads_true_after_the_case_leaves_the_stage(client, world):
+    app_id = case_at(client, world)
+    assert view(client, world["committee"], app_id)["complete"] is False
+    complete_milestones(client, world["committee"], app_id)
+    assert view(client, world["committee"], app_id)["complete"] is True
+    assert advance(client, world["committee"], app_id).status_code == 202
+    after = view(client, world["reviewer"], app_id)
+    assert after["stage"] is None and after["missing"] == []
+    assert after["complete"] is True
+
+
+def test_the_institution_never_sees_the_admins_route_override_reason_or_name(client, world):
+    app_id = create(client, world["inst"])
+    reason = "Visit needed for the demo."
+    res = post(
+        client,
+        world["admin"],
+        f"applications/{app_id}/route",
+        {"route": "scrutiny_evc", "reason": reason},
+    )
+    assert res.status_code == 200
+    staff = get(client, world["admin"], f"applications/{app_id}")["routing"]
+    assert (
+        staff["overridden"] and staff["override_reason"] == reason and staff["overridden_by_name"]
+    )
+    detail = get(client, world["inst"], f"applications/{app_id}")["routing"]
+    assert detail["overridden"] is True
+    assert detail["override_reason"] is None and detail["overridden_by"] is None
+    assert detail["overridden_by_name"] is None
+    for path in (
+        f"applications/{app_id}",
+        f"applications/{app_id}/workflow",
+        "applications",
+        "queues",
+    ):
+        assert reason not in hit(client, world["inst"], path).text, path
+    events = get(client, world["inst"], f"applications/{app_id}/workflow")["events"]
+    overridden = [e for e in events if e["event_type"] == "route_overridden"]
+    assert overridden and overridden[0]["actor"] is None
+    assert set(overridden[0]["payload"]) == {"previous_route", "route"}
+    staff_events = get(client, world["admin"], f"applications/{app_id}/workflow")["events"]
+    assert any(e["payload"].get("reason") == reason for e in staff_events)

@@ -5,7 +5,7 @@ two people claiming the same case at once get one winner and one 409.
 """
 
 import uuid
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -19,6 +19,7 @@ from app.auth import CurrentUser, require_roles
 from app.db import get_db
 from app.models import Application, Document, Institution, User
 from app.models.enums import ApplicationStatus, DocumentType, UserRole
+from app.notifications import producers
 from app.queues import (
     COMMITTEE_STAGES,
     DECIDED,
@@ -219,6 +220,7 @@ def assign(application_id: uuid.UUID, body: AssignIn, user: Staff, db: DB) -> di
         note=body.note,
         status=application.status.value,
     )
+    producers.case_assigned(db, application, assignee, user, datetime.now(UTC))
     db.commit()
     return summary_for(db, application, user)
 

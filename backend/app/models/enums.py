@@ -102,3 +102,10 @@ class Recommendation(StrEnum):
     SUPPORTS = "supports"
     SUPPORTS_WITH_CONDITIONS = "supports_with_conditions"
     DOES_NOT_SUPPORT = "does_not_support"
+
+
+class DeliveryStatus(StrEnum):
+    PENDING = "pending"
+    SENT = "sent"
+    FAILED = "failed"  # will be retried at next_attempt_at
+    DEAD = "dead"  # out of attempts; only an administrator can retry it

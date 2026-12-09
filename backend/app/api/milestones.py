@@ -48,6 +48,8 @@ from app.models.enums import (
     Recommendation,
     UserRole,
 )
+from app.monitoring.tasks import request_scan
+from app.notifications import producers
 from app.queues import COMMITTEE_STAGES
 from app.storage import get_s3
 from app.workflow import runner
@@ -152,13 +154,21 @@ def _view(db: Session, application: Application, user: User) -> MilestonesOut:
     current = [i for i in items if i.stage == stage and i.current]
     pending = [i for i in current if i.status == MilestoneStatus.PENDING]
     in_stage = template is not None and stage in {s.value for s in COMMITTEE_STAGES}
+    if in_stage:
+        complete = bool(current) and not pending
+    else:
+        # Read-only history after the case has left the stage: complete when nothing is pending.
+        latest_items = [i for i in items if i.current]
+        complete = bool(latest_items) and all(
+            i.status == MilestoneStatus.DONE for i in latest_items
+        )
     return MilestonesOut(
         stage=stage if in_stage else None,
         round=latest.get(stage) if in_stage else None,
         template_version=template.version if in_stage and template else None,
         items=items,
         missing=[] if institution else [i.label for i in pending],
-        complete=in_stage and bool(current) and not pending,
+        complete=complete,
         next_kind=None if institution or not pending else pending[0].kind,
     )
 
@@ -206,6 +216,8 @@ def _date(payload: dict[str, Any], field: str) -> date:
 
 def parse_schedule(definition: MilestoneDef, payload: dict[str, Any]) -> dict[str, Any]:
     day = _date(payload, definition.date_field or "date")
+    if day < datetime.now(UTC).date():
+        raise HTTPException(status_code=422, detail="Choose today or a later date, not a past one")
     panel = payload.get("panel")
     if not isinstance(panel, list) or not 1 <= len(panel) <= MAX_PANEL:
         raise HTTPException(status_code=422, detail=f"Name between 1 and {MAX_PANEL} panel members")
@@ -378,6 +390,9 @@ def _recorded(
         recorded=data,
         **extra,
     )
+    producers.milestone_recorded(
+        db, application, user, definition.label, str(row.id) + now.isoformat(), replacing
+    )
     return row
 
 
@@ -410,6 +425,7 @@ async def record_milestone(
         try:
             _recorded(db, application, user, kind, payload)
             db.commit()
+            request_scan(application.id)  # a booked visit alerts the institution right away
         except HTTPException:
             db.rollback()
             raise

@@ -8,7 +8,9 @@ from app.api import (
     documents,
     findings,
     health,
+    journey,
     milestones,
+    notifications,
     queues,
     regulatory,
     routing,
@@ -37,3 +39,5 @@ app.include_router(alerts.router, prefix="/api")
 app.include_router(routing.router, prefix="/api")
 app.include_router(queues.router, prefix="/api")
 app.include_router(milestones.router, prefix="/api")
+app.include_router(notifications.router, prefix="/api")
+app.include_router(journey.router, prefix="/api")

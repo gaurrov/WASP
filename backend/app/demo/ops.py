@@ -41,6 +41,8 @@ def reset() -> None:
     require_dev()
     with engine.begin() as conn:
         for statement in [
+            "DELETE FROM notification_deliveries",
+            "DELETE FROM notifications",
             "DELETE FROM case_milestones",
             "DELETE FROM review_decisions",
             "DELETE FROM alerts",
@@ -178,6 +180,23 @@ def preflight() -> bool:
         assert not missing, f"missing {missing}: run `python -m app.demo prefetch`"
         return f"{len(names)} PDFs"
 
+    def outbox():
+        from app.models import NotificationDelivery
+        from app.models.enums import DeliveryStatus
+
+        with SessionLocal() as db:
+            counts = dict(
+                db.execute(
+                    select(NotificationDelivery.status, func.count()).group_by(
+                        NotificationDelivery.status
+                    )
+                ).all()
+            )
+        backlog = counts.get(DeliveryStatus.PENDING, 0) + counts.get(DeliveryStatus.FAILED, 0)
+        dead = counts.get(DeliveryStatus.DEAD, 0)
+        assert dead == 0, f"{dead} notification(s) are dead: retry them in Notifications > Delivery"
+        return f"{backlog} waiting to send, {dead} dead, {counts.get(DeliveryStatus.SENT, 0)} sent"
+
     def dev_mode():
         assert get_settings().env == "dev", "simulated-date scans need WASP_ENV=dev"
 
@@ -191,6 +210,7 @@ def preflight() -> bool:
     check("Embedding model offline", embeddings_offline)
     check("Demo accounts", accounts)
     check("Rules", rules)
+    check("Notification outbox", outbox, critical=False)
     check("Handbook", handbook, critical=False)
     check("Demo documents", demo_files)
     check("Dev mode", dev_mode, critical=False)

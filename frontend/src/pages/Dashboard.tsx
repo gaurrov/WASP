@@ -14,6 +14,7 @@ import {
 import { canReview } from "../api";
 import { useAuth } from "../auth";
 import AlertCard from "../components/AlertCard";
+import TaskList from "../components/TaskList";
 import Layout from "../components/Layout";
 import {
   EmptyState,
@@ -21,7 +22,6 @@ import {
   Panel,
   StatusPill,
   buttonClass,
-  formatDate,
 } from "../components/ui";
 
 // A committee officer's numbers describe their own queue, not cases they handled earlier.
@@ -38,14 +38,14 @@ const STAGES: { label: string; statuses: ApplicationStatus[] }[] = [
   { label: "Decided", statuses: ["approved", "rejected"] },
 ];
 
-/** What the institution should do next, in plain words. */
+/** A short status hint for list rows. The case file's next-action card says what to do and by when. */
 export const NEXT_STEP: Record<ApplicationStatus, string> = {
   draft: "Upload documents and submit",
   submitted: "Being checked",
   processing: "Being checked",
   needs_review: "Under scrutiny review",
-  evc_review: "With Expert Visit Committee (EVC)",
-  sac_shc_review: "With Standing Appellate / Hearing Committee (SAC/SHC)",
+  evc_review: "With the expert visit committee",
+  sac_shc_review: "With the hearing committee",
   ready_for_decision: "Awaiting final decision",
   clarification_requested: "Respond to the clarification request",
   approved: "Approved; keep certificates current",
@@ -67,15 +67,6 @@ export default function Dashboard() {
 
   const tiles = user.role === "committee_officer" ? COMMITTEE_STAGES_TILES : STAGES;
   const draftRules = rules.filter((r) => !r.internal && r.status !== "approved").length;
-  // Staff see the cases in their own queue that nobody else holds; institutions see everything.
-  const mine = (a: ApplicationSummary) =>
-    ["reviewer", "committee_officer"].includes(a.owner.role) &&
-    (user.role === "admin" || a.owner.role === user.role) &&
-    (!a.owner.user_id || a.owner.user_id === user.id);
-  const actionable = isStaff
-    ? apps.filter(mine).sort((a, b) => (a.submitted_at ?? "").localeCompare(b.submitted_at ?? ""))
-    : apps;
-
   return (
     <Layout>
       <PageHeader
@@ -187,20 +178,21 @@ export default function Dashboard() {
       )}
 
       <div className="grid items-start gap-8 lg:grid-cols-[1.45fr_1fr]">
-        <Panel
-          title={isStaff ? "Needs your action" : "Your applications"}
-          actions={
-            <Link to="/applications" className="text-sm text-muted hover:text-ink">
-              View all
-            </Link>
-          }
-        >
-          <CaseList
-            apps={actionable}
-            showNextStep={!isStaff}
-            empty={isStaff ? "Nothing is waiting for review." : "You haven't started an application yet."}
-          />
-        </Panel>
+        <div className="space-y-8">
+          <TaskList />
+          {!isStaff && (
+            <Panel
+              title="Your applications"
+              actions={
+                <Link to="/applications" className="text-sm text-muted hover:text-ink">
+                  View all
+                </Link>
+              }
+            >
+              <CaseList apps={apps} empty="You haven't started an application yet." />
+            </Panel>
+          )}
+        </div>
 
         <div className="space-y-8">
           <Panel
@@ -244,15 +236,7 @@ export default function Dashboard() {
   );
 }
 
-function CaseList({
-  apps,
-  showNextStep,
-  empty,
-}: {
-  apps: ApplicationSummary[];
-  showNextStep: boolean;
-  empty: string;
-}) {
+function CaseList({ apps, empty }: { apps: ApplicationSummary[]; empty: string }) {
   if (apps.length === 0) {
     return (
       <div className="p-5">
@@ -275,7 +259,7 @@ function CaseList({
                 <span className="mx-2 text-rule-strong" aria-hidden>
                   |
                 </span>
-                {showNextStep ? NEXT_STEP[a.status] : `Submitted ${formatDate(a.submitted_at)}`}
+                {NEXT_STEP[a.status]}
               </p>
             </div>
             <StatusPill status={a.status} />

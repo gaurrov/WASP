@@ -95,6 +95,8 @@ export interface RoutingInfo {
   version: number | null;
   reason: string;
   derived_at: string | null;
+  /** An administrator changed the route. Who and why are shown to staff only. */
+  overridden: boolean;
   overridden_by: string | null;
   overridden_by_name: string | null;
   override_reason: string | null;

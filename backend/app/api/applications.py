@@ -26,6 +26,7 @@ from app.models.enums import (
     WorkflowRoute,
 )
 from app.monitoring.scan import OPEN as OPEN_ALERTS
+from app.notifications import producers
 from app.queues import (
     COMMITTEE_STAGES,
     OwnerRole,
@@ -128,6 +129,9 @@ class RoutingOut(BaseModel):
     version: int | None = None
     reason: str
     derived_at: datetime | None = None
+    # True once an administrator changed the route. Who and why are staff-only: institutions
+    # get the flag, never the name or the free-text reason.
+    overridden: bool = False
     overridden_by: str | None = None
     overridden_by_name: str | None = None
     override_reason: str | None = None
@@ -249,6 +253,17 @@ def current_documents(
     return list(db.scalars(query.order_by(Document.created_at)))
 
 
+def routing_for(application: Application, viewer: User) -> dict | None:
+    """The stored routing record, as the viewer may see it."""
+    routing = application.routing
+    if routing is None:
+        return None
+    routing = {**routing, "overridden": bool(routing.get("overridden_by"))}
+    if viewer.role == UserRole.INSTITUTION:
+        routing.update(overridden_by=None, overridden_by_name=None, override_reason=None)
+    return routing
+
+
 def to_summary(
     application: Application, institution_name: str, doc_count: int, viewer: User
 ) -> dict:
@@ -275,7 +290,7 @@ def to_summary(
         "application_type_label": APPLICATION_TYPES[application.application_type].label,
         "academic_year": application.academic_year,
         "workflow_route": application.workflow_route,
-        "routing": application.routing,
+        "routing": routing_for(application, viewer),
         "status": application.status,
         "submitted_at": application.submitted_at,
         "created_at": application.created_at,
@@ -660,10 +675,12 @@ def submit_application(
     previous = application.status
     resubmission = previous == ApplicationStatus.CLARIFICATION_REQUESTED
     application.status = ApplicationStatus.SUBMITTED
+    now = datetime.now(UTC)
     if resubmission:
+        asked_by = (application.clarification or {}).get("requested_by")
         application.clarification = None
     else:
-        application.submitted_at = datetime.now(UTC)
+        application.submitted_at = now
     record_event(
         db,
         "application_resubmitted" if resubmission else "application_submitted",
@@ -672,6 +689,10 @@ def submit_application(
         from_status=previous,
         to_status=ApplicationStatus.SUBMITTED,
     )
+    if resubmission:
+        producers.resubmitted(db, application, asked_by, now)
+    else:
+        producers.submitted(db, application, now)
     db.commit()
     # Starts the case workflow, or resumes it where it waits for the institution.
     send_event(application.id, {"type": "resubmitted"} if resubmission else None)

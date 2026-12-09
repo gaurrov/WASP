@@ -17,14 +17,18 @@ import {
   type DocumentInfo,
 } from "../applications";
 import { useAuth } from "../auth";
+import { fetchJourney } from "../journey";
 import AlertCard from "../components/AlertCard";
 import FindingsPanel from "../components/FindingsPanel";
 import Layout from "../components/Layout";
 import { CaseHolderControls } from "../components/CaseHolder";
 import MilestonePanel, { VisitNotice } from "../components/MilestonePanel";
+import NextActionCard from "../components/NextAction";
+import ValidityPanel from "../components/ValidityPanel";
 import { RouteSummary } from "../components/RoutePanel";
 import {
   Button,
+  CaseJourney,
   EmptyState,
   ErrorText,
   FileButton,
@@ -37,7 +41,7 @@ import {
   caseRef,
   formatDate,
 } from "../components/ui";
-import { CaseNotice, NextStep, Timeline } from "../components/WorkflowPanel";
+import { CaseActions, CaseNotice, Timeline } from "../components/WorkflowPanel";
 
 export default function ApplicationDetail() {
   const { id = "" } = useParams();
@@ -81,9 +85,15 @@ export default function ApplicationDetail() {
     enabled: !!app && app.status !== "draft",
   });
 
+  const { data: journey, isLoading: journeyLoading, error: journeyError } = useQuery({
+    queryKey: ["journey", id],
+    queryFn: () => fetchJourney(id),
+    enabled: !!app,
+  });
+
   const refresh = () => {
     queryClient.invalidateQueries({ queryKey: ["alerts"] });
-    for (const key of ["application", "workflow", "findings"]) {
+    for (const key of ["application", "workflow", "findings", "journey", "next-action", "document-validity"]) {
       queryClient.invalidateQueries({ queryKey: [key, id] });
     }
     queryClient.invalidateQueries({ queryKey: ["applications"] });
@@ -213,6 +223,31 @@ export default function ApplicationDetail() {
         </div>
       )}
 
+      <Panel
+        title="Where this case is"
+        className="mb-8"
+        actions={
+          journey && (
+            <span className="flex flex-wrap items-center gap-3">
+              <Pill tone="info">{journey.route_label}</Pill>
+              <OwnerBadge owner={{ role: journey.owner.role, user_id: null, name: journey.owner.name }} />
+            </span>
+          )
+        }
+      >
+        {journeyLoading ? (
+          <p className="px-5 py-4 text-sm text-muted" role="status">
+            Loading the journey…
+          </p>
+        ) : journeyError || !journey ? (
+          <div className="px-5 py-4">
+            <ErrorText>The journey could not be loaded. Reload the page to try again.</ErrorText>
+          </div>
+        ) : (
+          <CaseJourney journey={journey} />
+        )}
+      </Panel>
+
       <div className="grid items-start gap-8 lg:grid-cols-[minmax(0,1fr)_19rem]">
         <div className="min-w-0 space-y-8">
           <CaseNotice app={app} workflow={workflow} />
@@ -308,12 +343,15 @@ export default function ApplicationDetail() {
             </ul>
           </Panel>
 
+          {(!isInstitution ? app.status !== "draft" : true) && <ValidityPanel applicationId={app.id} />}
+
           {workflow?.started && <Timeline workflow={workflow} />}
         </div>
 
         <aside className="space-y-6 lg:sticky lg:top-8">
           {canEdit && <SubmitPanel app={app} onSubmit={onSubmit} disabled={submit.isPending || busy} />}
-          <NextStep app={app} workflow={workflow} />
+          <NextActionCard applicationId={app.id} />
+          <CaseActions app={app} workflow={workflow} />
           <HolderPanel app={app} meId={user?.id} showControls={!isInstitution} />
           <RouteSummary app={app} canChange={user?.role === "admin"} />
           <Panel title="Declared by the institution">

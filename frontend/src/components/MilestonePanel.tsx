@@ -289,7 +289,7 @@ function MilestoneForm({ m, app, onDone, initial }: { m: Milestone; app: Applica
       return recordMilestone(app.id, m.kind, body);
     },
     onSuccess: () => {
-      for (const key of ["milestones", "workflow", "application", "alerts", "queues"]) {
+      for (const key of ["milestones", "workflow", "application", "alerts", "queues", "journey", "next-action", "pending-tasks"]) {
         queryClient.invalidateQueries({ queryKey: [key] });
       }
       onDone();

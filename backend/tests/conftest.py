@@ -12,6 +12,8 @@ _server_url, _, _ = _base_url.rpartition("/")
 os.environ["WASP_DATABASE_URL"] = f"{_server_url}/wasp_test"
 os.environ["WASP_S3_BUCKET"] = "wasp-test"
 os.environ["WASP_CELERY_EAGER"] = "true"  # run document processing inline
+# Mail is delivered by explicit deliver_pending() calls in tests, not as a side effect of commits.
+os.environ["WASP_NOTIFY_DELIVER_ON_COMMIT"] = "false"
 
 from collections.abc import Callable, Iterator  # noqa: E402
 from datetime import date, timedelta  # noqa: E402

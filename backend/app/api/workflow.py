@@ -25,7 +25,6 @@ from app.models import (
 )
 from app.models.enums import (
     ApplicationStatus,
-    FindingStatus,
     ReviewOutcome,
     UserRole,
     WorkflowRoute,
@@ -34,7 +33,7 @@ from app.queues import COMMITTEE_STAGES, INTERNAL_EVENTS
 from app.rules.engine import active_rules
 from app.workflow import runner
 from app.workflow.graph import stage_neighbors
-from app.workflow.reviews import latest_reviews
+from app.workflow.reviews import OPEN, latest_reviews, review_state
 from app.workflow.tasks import send_event
 
 router = APIRouter(tags=["workflow"])
@@ -44,7 +43,6 @@ Staff = Annotated[User, Depends(require_roles(UserRole.REVIEWER, UserRole.ADMIN)
 StageActor = Annotated[
     User, Depends(require_roles(UserRole.REVIEWER, UserRole.COMMITTEE_OFFICER, UserRole.ADMIN))
 ]
-OPEN = {FindingStatus.FAIL, FindingStatus.NEEDS_REVIEW, FindingStatus.UNABLE_TO_DETERMINE}
 
 
 class EventOut(BaseModel):
@@ -95,23 +93,20 @@ class DecisionIn(BaseModel):
     reason: str = Field(min_length=5, max_length=4000)
 
 
-def review_state(db: Session, application: Application) -> tuple[int, int]:
-    """(open findings without a review, open findings a reviewer confirmed as deficiencies)."""
-    open_findings = list(
-        db.scalars(
-            select(Finding).where(
-                Finding.application_id == application.id,
-                Finding.is_current,
-                Finding.status.in_(OPEN),
-            )
-        )
+def _event_out(event: WorkflowEvent, names: dict[uuid.UUID, str], viewer: User) -> EventOut:
+    payload, actor = event.payload, names.get(event.actor_id)
+    if viewer.role == UserRole.INSTITUTION and event.event_type == "route_overridden":
+        # The administrator's name and free-text reason are internal; the change itself isn't.
+        payload = {k: v for k, v in payload.items() if k in ("previous_route", "route")}
+        actor = None
+    return EventOut(
+        event_type=event.event_type,
+        from_status=event.from_status,
+        to_status=event.to_status,
+        actor=actor,
+        payload=payload,
+        created_at=event.created_at,
     )
-    reviews = latest_reviews(db, [f.id for f in open_findings])
-    unreviewed = sum(f.id not in reviews for f in open_findings)
-    confirmed = sum(
-        f.id in reviews and reviews[f.id].outcome == ReviewOutcome.CONFIRM for f in open_findings
-    )
-    return unreviewed, confirmed
 
 
 def require_waiting_for_reviewer(application: Application) -> None:
@@ -147,17 +142,7 @@ def get_workflow(application_id: uuid.UUID, user: CurrentUser, db: DB) -> Workfl
         missing_milestones=(
             [] if user.role == UserRole.INSTITUTION else missing_milestones(db, application)
         ),
-        events=[
-            EventOut(
-                event_type=e.event_type,
-                from_status=e.from_status,
-                to_status=e.to_status,
-                actor=names.get(e.actor_id),
-                payload=e.payload,
-                created_at=e.created_at,
-            )
-            for e in events
-        ],
+        events=[_event_out(e, names, user) for e in events],
     )
 
 

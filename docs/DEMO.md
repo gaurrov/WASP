@@ -93,6 +93,19 @@ Seed a case at the EVC stage: create an *Increase in intake* application (it rou
 
 If a case is held by someone, only they or an administrator can act on it; anyone else is told who holds it.
 
+### Optional: notifications, the journey and the next action (~3 min)
+
+Use the committee case above, with the visit scheduled for a few days ahead.
+
+| Window | Do | Say |
+|---|---|---|
+| Institution | Open the case: **Where this case is** (the journey), **What happens next** ("Get ready for the visit on ..."), **Document validity**. The bell shows unread messages; open **Notifications**. | "Where is it, who holds it, what must happen next and by when, in one glance. The institution is told the date, never the panel's names or the recommendation." |
+| Reviewer or committee officer | **Overview**: **Pending tasks** by urgency, with what you are waiting on others for. | "Fewer manual follow-ups: the system says what is overdue and who has it." |
+| Admin | **Notifications > Delivery**: sent count and the dev mailbox preview. Press **Simulate a mailbox outage**, then assign or claim a case, watch the message go to *Retrying* and then *Gave up* (set `WASP_NOTIFY_BACKOFF_SECONDS=1` to see it in seconds). **Restore the mailbox**, press **Retry now**. | "A message is never lost: it retries with growing waits, gives up visibly, and an administrator can send it again. The same alert never notifies someone twice." |
+| Admin | **Alerts**, scan with a date a fortnight ahead. | "The overdue milestone alert reaches the committee officer, and the escalation reaches the administrator as a notification." |
+
+`python -m app.demo preflight` reports the outbox backlog and any dead deliveries.
+
 ## 4. If something goes wrong
 
 | Problem | Recovery (in the backend container) |

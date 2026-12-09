@@ -19,6 +19,7 @@ from app.config import get_settings
 from app.models import Alert, Application
 from app.models.enums import AlertStatus, Severity
 from app.monitoring.obligations import Obligation, obligations_for
+from app.notifications.producers import alert_event
 
 OPEN = {
     AlertStatus.ACTIVE,
@@ -69,7 +70,9 @@ def _should_reopen(alert: Alert, ob: Obligation) -> bool:
     return worse or ob.due_at != alert.due_at
 
 
-def _advance(db: Session, alert: Alert, now: datetime, result: ScanResult) -> None:
+def _advance(
+    db: Session, app: Application, alert: Alert, now: datetime, result: ScanResult
+) -> None:
     """Time-based transitions for an open alert."""
     if alert.due_at is None or now <= alert.due_at:
         return
@@ -78,10 +81,12 @@ def _advance(db: Session, alert: Alert, now: datetime, result: ScanResult) -> No
         alert.status, alert.escalated_at = AlertStatus.ESCALATED, now
         result.escalated += 1
         _event(db, alert, "escalated")
+        alert_event(db, alert, "escalated", now, app)
     elif alert.status in (AlertStatus.ACTIVE, AlertStatus.ACKNOWLEDGED, AlertStatus.REOPENED):
         alert.status = AlertStatus.OVERDUE
         result.overdue += 1
         _event(db, alert, "overdue")
+        alert_event(db, alert, "overdue", now, app)
 
 
 def _apply(alert: Alert, ob: Obligation) -> bool:
@@ -114,6 +119,7 @@ def scan_application(db: Session, app: Application, now: datetime) -> ScanResult
             db.flush()
             result.raised += 1
             _event(db, alert, "raised", due_at=ob.due_at.isoformat())
+            alert_event(db, alert, "raised", now, app)
         elif alert.status == AlertStatus.RESOLVED:
             if not _should_reopen(alert, ob):
                 continue
@@ -122,10 +128,11 @@ def scan_application(db: Session, app: Application, now: datetime) -> ScanResult
             alert.resolution_note = None
             result.reopened += 1
             _event(db, alert, "reopened")
+            alert_event(db, alert, "reopened", now, app)
         elif _apply(alert, ob):
             result.updated += 1
         alert.last_seen_at = now
-        _advance(db, alert, now, result)
+        _advance(db, app, alert, now, result)
 
     for key, alert in existing.items():
         if key not in obligations and alert.status in OPEN:

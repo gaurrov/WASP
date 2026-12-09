@@ -40,6 +40,12 @@ INTERNAL_EVENTS = frozenset(
         "milestone_report_replaced",
         "milestone_voided",
         "stage_advance_blocked",
+        "notification_created",
+        "notification_skipped",
+        "notification_delivered",
+        "notification_delivery_failed",
+        "notification_delivery_dead",
+        "notification_delivery_retried",
     }
 )
 

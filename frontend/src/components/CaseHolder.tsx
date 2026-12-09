@@ -46,7 +46,7 @@ export function CaseHolderControls({ app, layout = "row" }: { app: ApplicationSu
     setAssigning(false);
     setAssignee("");
     setNote("");
-    for (const key of ["queues", "applications", "application", "workflow"]) {
+    for (const key of ["queues", "applications", "application", "workflow", "journey", "next-action", "pending-tasks"]) {
       queryClient.invalidateQueries({ queryKey: [key] });
     }
   };

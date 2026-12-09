@@ -1,56 +1,46 @@
-# Generator State: Iteration 002
+# Generator State: Iteration 003
 
 ## What Was Built
+Sprints 1 to 3 as before, plus:
 
-Sprints 1 and 2 as in iteration 001 (routing by rule, queues, committee officer role, assignment), plus:
+### Sprint 4 (notifications): done
+- Migration `20261209_e021521b97ea_notifications_and_deliveries.py`: `notifications` (unique `dedupe_key`
+  that includes the recipient) and `notification_deliveries` (outbox: pending, sent, failed, dead; attempts,
+  `next_attempt_at`, `last_error`, rendered email). Named FKs, server defaults, indexes; up/down/up and
+  `alembic check` clean.
+- `app/notifications/`: `notify()`, `resolve_recipients()`, dev mailbox (default) and SMTP (only with
+  `WASP_SMTP_HOST`), `deliver_pending()` (SKIP LOCKED, exponential backoff, dead after
+  `WASP_NOTIFY_MAX_ATTEMPTS`, audited), `retry_delivery()`, beat task plus enqueue after a commit that queued mail.
+- Producers: alert raised/overdue/escalated/reopened (scan.py), acknowledgement, resubmission, clarification,
+  stage entered or sent back, assignment, milestone recorded, decision. Empty recipient set records `notification_skipped`.
+- API `/notifications*` (own messages only), admin outbox, retry, dev-mailbox outage switch (dev only).
+- UI: bell with ink unread badge, `/notifications` page, admin Delivery tab (counts, failed/dead with retry,
+  simulate outage, dev mailbox preview, nobody-to-tell list). `preflight` reports the outbox.
 
-### Sprint 3 (EVC milestones): done
-- `backend/app/stages.yaml` + `backend/app/milestones.py`: versioned, provisional stage templates
-  (`evc_review`, `sac_shc_review`); inputs `schedule`, `occurred`, `report`, `recommendation`; deadlines
-  from settings (`WASP_EVC_SCHEDULE_DAYS`, `WASP_EVC_REPORT_DAYS`, `WASP_MILESTONE_NOTICE_DAYS`).
-  `ensure_stage_milestones()` is called from `evaluate_rules`, `request_clarification`, `finalize` and
-  `transition_stage` (non-interrupt nodes), after the main audit event. Entering a stage opens a new round,
-  leaving voids open milestones (`milestone_voided`), a case already in a stage with no rows is healed.
-- Migration `20261209_8bed7b9ce1de_case_milestones.py`: new table, named FKs and unique constraint,
-  server defaults; up/down/up and `alembic check` clean.
-- `api/milestones.py`: `GET /applications/{id}/milestones`, `POST .../milestones/{kind}` (JSON, or multipart
-  PDF for `report_uploaded`; 415/413 reuse the upload rules). Order enforced (409), reschedule until the visit
-  is done, report replaceable until the recommendation, validation 422.
-- Advance gate: `POST /stage` returns 409 listing missing milestones; the workflow node refuses too
-  (`stage_advance_blocked`). `WorkflowOut.missing_milestones` for the UI. No rows counts as everything missing.
-- `evc_report` document type: not on any checklist, excluded from rule evaluation, document snapshots and
-  counts, `processing_status=done` on creation, 404 for institutions on detail/content/pages, reprocess 409.
-- Recommendation is advisory: no code path changes status; a test runs all three values and a static test
-  checks only `workflow/graph.py` assigns APPROVED/REJECTED.
-- Institutions get done/pending, visit date and panel size only. Milestone events are internal (hidden
-  from the institution timeline).
-- Detectors `milestone_due` (audience `committee`, medium then high when overdue, escalates) and
-  `evc_visit_upcoming` (institution, low; stops when the visit is recorded or the day has passed; message has no names).
-- Frontend: `MilestonePanel` (committee stage panel with inline forms, reschedule, history), `VisitNotice` for
-  institutions, `RecommendationNote` "EVC recommendation (advisory)" in the decision panel, advance disabled with
-  reason, `milestones.ts`.
+### Sprint 5 (journey, next action): done
+- `journey.py`, `validity.py`, `api/journey.py`: next-action, journey, pending-tasks, document-validity.
+  Unreadable, low-confidence or missing dates are `unreadable`, never valid.
+- UI: `CaseJourney` (ui.tsx; vertical below 1024px), `NextActionCard` replaces the old "Next step" strings,
+  `ValidityPanel` (links to `/documents/:id?fact=`), `TaskList` on the overview for staff and institutions.
 
-### Fixes from feedback-001
-- Assignment is ownership: `require_case_actor` (409 naming the holder) on review, clarification, decision,
-  stage, evaluate and milestone recording. Unassigned cases: any role the endpoint allows. Admin always.
-  UI disables controls and explains.
-- `assigned_to` on `ApplicationSummary` (staff only). Committee analytics and dashboard tiles scoped to their queue.
-- Queue is stacked cards below 1024px, wider application column; 404 states (case, document, unknown route);
-  react-query no longer retries 4xx.
-- Copy: application type labels sentence case, audit trail uses status labels ("EVC stage"), clearer
-  assignment-cleared text, "For reviewers" pill no longer uses stamp violet.
-- Repeating an identical finding review returns 200 and writes no event.
+### Fixes from feedback-002
+- Institution next-step text now keyed on owner and stage (next-action card; regression test).
+- Past visit dates rejected (422). Review SLA only for reviewer stages; committee officer gets
+  `committee_stage_sla`, suppressed while a milestone alert covers the same pressure.
+- `complete` flag true after leaving the stage. Committee panel reads "N findings flagged at scrutiny, all reviewed".
+- Institutions get `overridden: true` only; no admin name or reason in routing or in the timeline.
+- Sentence-case hints in `NEXT_STEP`.
 
 ## Known Issues / Not Done
-- Sprint 4 (notifications) not started; Sprints 5 to 7 not started. Committee alerts exist but nothing is delivered.
-- `preflight` not extended; `rehearse` has no committee story yet (Sprint 7).
-- The visit-upcoming alert stops after the visit day even if completion wasn't recorded (deliberate).
-- Gen-time screenshots in `gan-harness/screenshots/iter-002-*.png` (queue 375/768/1280, case pages, 404).
+- Sprints 6 (public portal) and 7 (reports, committee story in `rehearse`) not started.
+- The upcoming-visit alert still resolves once the visit day passes unrecorded (deliberate).
+- Pytest: 203 passed (about 6 minutes).
 
-## Demo logins (password `wasp1234`)
-institution@wasp.dev, reviewer@wasp.dev, reviewer2@wasp.dev, committee@wasp.dev, admin@wasp.dev
-The dev stack holds one case at the EVC stage with the visit scheduled (see docs/DEMO.md committee story).
+## Seeded state (dev stack)
+One case at the EVC stage, claimed by committee@wasp.dev, visit scheduled in 4 days, certificate expiring in 30 days.
+Logins (password `wasp1234`): institution@, reviewer@, reviewer2@, committee@, admin@wasp.dev.
+To see retries: Notifications > Delivery > Simulate a mailbox outage, claim or assign a case; backoff is 60 s doubling,
+so set `WASP_NOTIFY_BACKOFF_SECONDS=1` for a fast demo.
 
 ## Dev Server
-- URL: http://127.0.0.1:5173 (API http://localhost:8000/api)
-- Status: running (docker compose)
+- URL: http://127.0.0.1:5173 (API http://localhost:8000/api), running via docker compose.

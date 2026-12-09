@@ -40,6 +40,21 @@ class Settings(BaseSettings):
     evc_report_days: int = 7  # the visit report is due this long after the visit
     milestone_notice_days: int = 2  # alert the committee this many days before a milestone is due
 
+    # Notifications (outbox). The dev mailbox is the default channel and needs nothing; setting
+    # smtp_host switches the email channel to SMTP.
+    notify_interval_seconds: int = 60  # how often beat delivers pending messages
+    notify_backoff_seconds: int = 60  # first retry delay; doubles each attempt
+    notify_backoff_cap_seconds: int = 3600
+    notify_max_attempts: int = 5  # then the delivery is dead until an admin retries it
+    notify_deliver_on_commit: bool = True  # enqueue delivery right after a commit that queued mail
+    public_base_url: str = "http://localhost:5173"  # used in links inside emails
+    smtp_host: str = ""
+    smtp_port: int = 587
+    smtp_user: str = ""
+    smtp_password: str = ""
+    smtp_from: str = "wasp@localhost"
+    smtp_starttls: bool = True
+
     # Local ONNX embedding model (fastembed, no GPU/torch). Dimension must match the model.
     embedding_model: str = "BAAI/bge-small-en-v1.5"
     embedding_dim: int = 384

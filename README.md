@@ -187,8 +187,24 @@ WASP/
 | `routing.py` + `routing.yaml` | Derives the approval route from the application type, declared values and the institution's state. Versioned, provisional entries; no match falls back to `scrutiny_only`. Also owns the stage ladder of each route | `derive_route()`, `ROUTE_STAGES` |
 | `queues.py` | Who holds a case: the stage-to-owner map, `owner_of()`, assignment clearing, committee-officer visibility, queue timing | `owner_of()`, `committee_visibility()` |
 | `milestones.py` + `stages.yaml` | Committee stage templates (EVC: visit scheduled, visit completed, report uploaded, recommendation; SAC/SHC: hearing scheduled, hearing held, recommendation) and the one place milestones are opened or voided (`ensure_stage_milestones`). Entering a stage opens a new round; leaving early voids what was open. Templates are versioned and provisional, and a new stage needs no API change | `ensure_stage_milestones()`, `missing_milestones()` |
+| `journey.py` | Where a case is, who holds it, what happens next and by when, all computed from status, audit events, milestones, findings and documents (nothing stored twice): `next_action()` (phrased for the viewer; an institution never hears about staffing), `build_journey()`, `pending_tasks()` (overdue, due this week, later, waiting on others). Admins act only on cases they hold themselves | `next_action()`, `build_journey()`, `pending_tasks()` |
+| `validity.py` | Certificate validity per current document. A missing, unparseable or low-confidence date is `unreadable`, never `valid` | `document_validity()` |
 | `seed.py` | Idempotent bootstrap: bucket, demo users, rules sync, checkpoint tables | `python -m app.seed` |
 | `synthetic.py` | Deterministic synthetic document set with ground truth and planted issues (scans use seeded noise, so OCR results are reproducible) | `python -m app.synthetic` |
+
+#### `notifications/` — messages and the outbox
+
+| File | Does |
+|---|---|
+| `core.py` | `notify()` writes one in-app notification per recipient plus an outbox row per email channel, in the caller's transaction. The `dedupe_key` (which includes the recipient) is unique, so repeats are no-ops. `resolve_recipients()`: institution users; the holder, else the role pool; admins for escalations. Nobody to tell records `notification_skipped` (listed on the admin Delivery tab). A commit that queued mail enqueues delivery |
+| `channels.py` | `DevMailbox` (default; nothing leaves the machine, the rendered email is kept on the delivery row) and `Smtp` (stdlib, used only when `WASP_SMTP_HOST` is set). Dev-only outage switch for demonstrating retries |
+| `delivery.py` | `deliver_pending()`: `FOR UPDATE SKIP LOCKED`, exponential backoff, `dead` after `WASP_NOTIFY_MAX_ATTEMPTS`, each outcome audited; `retry_delivery()` |
+| `producers.py` | What is said and to whom: alert raised, overdue, escalated, reopened; acknowledgement on submit; resubmission; clarification; stage entered or sent back; assignment; milestone recorded; decision |
+| `tasks.py` | Celery task `app.notifications.deliver_pending` (queue `monitoring`, run by beat) |
+
+A notification only tells someone what is already recorded; it never changes a case. Delivery
+rows move `pending`, then `sent`, or `failed` (retried at `next_attempt_at`) and finally `dead`
+until an administrator retries them in **Notifications > Delivery**.
 
 #### `api/` — HTTP layer
 
@@ -210,6 +226,8 @@ not visible is a **404** (not 403) so existence isn't leaked.
 | `routing.py` | route preview, routing rules list, admin route override |
 | `queues.py` | role-specific queues, claim / assign / unassign, staff picker |
 | `milestones.py` | committee milestones: list, and record the next one in order (JSON, or a PDF for the visit report) |
+| `journey.py` | next action, journey, pending tasks and document validity (read-only views) |
+| `notifications.py` | the caller's notifications, and the admin outbox, retry and dev-mailbox outage switch |
 
 #### `models/` — persistence (SQLAlchemy 2, Alembic migrations in `backend/alembic/`)
 
@@ -435,6 +453,16 @@ All under `/api`; interactive docs at http://localhost:8000/docs. **I** = instit
 | GET | `/applications/{id}/ai-brief` | R, A | Advisory summary of open findings and a draft clarification notice (local LLM if enabled, else built from the findings) |
 | GET | `/applications/{id}/milestones` | any | Committee milestones. Staff see everything recorded; institutions only done or pending, plus the visit date and panel size |
 | POST | `/applications/{id}/milestones/{kind}` | R, C, A | Record a milestone, in order (409 otherwise). `report_uploaded` is a multipart PDF stored as an internal `evc_report` document (404 for institutions). Recommendations are advisory and never change the status |
+| GET | `/applications/{id}/next-action` | any | Owner, whether it is your turn (`act`, `wait`, `done`), the action in plain words, due date and what blocks it |
+| GET | `/applications/{id}/journey` | any | Stages along the route with state and entry date, committee milestones as sub-steps (institutions get no names or deadlines) |
+| GET | `/applications/{id}/document-validity` | any | Each current certificate: `valid`, `expiring`, `expired` or `unreadable`, days left, document and fact ids for the evidence viewer |
+| GET | `/pending-tasks` | any | Your actionable items grouped overdue, due this week, later, waiting on others |
+| GET | `/notifications?unread=` | any | Your notifications (never anyone else's) |
+| GET | `/notifications/unread-count` | any | Count for the bell |
+| POST | `/notifications/{id}/read`, `/notifications/read-all` | any | Mark read (404 for someone else's) |
+| GET | `/notifications/outbox` | A | Delivery counts, failed and dead rows with errors, latest dev-mailbox emails, notifications with nobody to tell |
+| POST | `/notifications/deliveries/{id}/retry` | A | Put a failed or dead delivery back in the outbox |
+| POST | `/notifications/dev-mailbox/outage` | A | Dev only: make the dev mailbox fail or recover |
 | GET | `/applications/analytics` | R, C, A | Submitted applications by stage and route, pending ones by age, counts by state |
 | GET/POST | `/regulatory/sources` | R, A / A | List / upload a handbook edition |
 | POST | `/regulatory/sources/{id}/reingest` | A | Re-index |
@@ -459,6 +487,7 @@ All under `/api`; interactive docs at http://localhost:8000/docs. **I** = instit
 | `app.workflow.advance_case` | `default` | submit, resubmit, extraction finished, reviewer actions |
 | `app.monitoring.scan_application` | `monitoring` | extraction finished, any workflow transition |
 | `app.monitoring.scan_all` | `monitoring` | Celery beat, every `WASP_MONITORING_INTERVAL_SECONDS` |
+| `app.notifications.deliver_pending` | `monitoring` | Celery beat every `WASP_NOTIFY_INTERVAL_SECONDS`, and right after a commit that queued mail |
 
 Tasks are idempotent and use late acknowledgement, so a crashed worker's task is redelivered
 safely. If Redis is down, uploads still succeed and documents stay `pending` until reprocessed.
@@ -492,6 +521,12 @@ provides dev defaults.
 | `WASP_EVC_SCHEDULE_DAYS` | `10` | A committee stage's visit or hearing is to be scheduled within this many days of entering it |
 | `WASP_EVC_REPORT_DAYS` | `7` | The visit report is due this many days after the visit |
 | `WASP_MILESTONE_NOTICE_DAYS` | `2` | The committee is alerted this many days before a milestone falls due |
+| `WASP_NOTIFY_INTERVAL_SECONDS` | `60` | How often beat delivers pending messages |
+| `WASP_NOTIFY_BACKOFF_SECONDS` / `_CAP_SECONDS` | `60` / `3600` | First retry delay, doubled each attempt, and its cap |
+| `WASP_NOTIFY_MAX_ATTEMPTS` | `5` | Then the delivery is `dead` until an admin retries it |
+| `WASP_NOTIFY_DELIVER_ON_COMMIT` | `true` | Enqueue delivery right after a commit that queued mail (tests turn it off) |
+| `WASP_PUBLIC_BASE_URL` | `http://localhost:5173` | Prefix of the links inside emails |
+| `WASP_SMTP_HOST` / `_PORT` / `_USER` / `_PASSWORD` / `_FROM` / `_STARTTLS` | empty / `587` / empty / empty / `wasp@localhost` / `true` | Setting the host switches the email channel from the dev mailbox to SMTP |
 | `OMP_THREAD_LIMIT` | `1` (compose) | One Tesseract thread per worker process |
 | `WASP_STORAGE_BACKEND` / `WASP_LOCAL_STORAGE_DIR` | `s3` / `./data/documents` | `local` stores documents in a directory instead of S3 (running without Docker) |
 | `WASP_LLM_ENABLED` / `WASP_LLM_MODEL_ID` / `WASP_LLM_MAX_NEW_TOKENS` | `false` / empty / `220` | Optional local LLM for the reviewer brief; needs `torch` and `transformers`, which the image doesn't include |
@@ -593,12 +628,14 @@ small PRs; keep `main` demo-able.
 - **Pattern-based extraction.** Works on the layouts it was written for; real documents vary. An
   LLM fallback for fields the patterns miss is planned once a provider is chosen.
 - **Single decision role.** Any reviewer can approve/reject; production needs a separate,
-  authorized approver role. The committee officer role cannot decide, but a committee stage can
-  still be advanced without recorded visit milestones (milestones are not built yet).
+  authorized approver role. The committee officer role cannot decide, and a committee stage can't
+  be advanced until its milestones are recorded.
 - **Routing is illustrative.** Which application types need an expert visit, and the intake
   threshold, are placeholders marked provisional until verified against the handbook.
-- **In-app alerts only.** Email/SMS delivery isn't wired yet; alerts are the notification record,
-  so a delivery channel means sending on `alert_raised` / `alert_escalated` events.
+- **No real email provider.** Notifications are in-app and go to the dev mailbox. SMTP is wired
+  (set `WASP_SMTP_HOST`) but untested against a real provider; there is no SMS or push.
+- **Still to build.** The public verification portal, CSV reports and the committee story in
+  `rehearse` (Sprints 6 and 7 of the plan).
 - **Approved applications aren't re-evaluated** when a renewal is uploaded: monitoring clears the
   alert, but findings stay as they were at decision time.
 

@@ -14,6 +14,7 @@ import DocumentViewer from "./pages/DocumentViewer";
 import Login from "./pages/Login";
 import NewApplication from "./pages/NewApplication";
 import NotFound from "./pages/NotFound";
+import NotificationsPage from "./pages/NotificationsPage";
 import RulesPage from "./pages/RulesPage";
 
 // A 4xx answer is final (missing, forbidden, invalid): retrying it only makes people wait.
@@ -43,6 +44,7 @@ createRoot(document.getElementById("root")!).render(
             <Route path="/documents/:id" element={<RequireAuth><DocumentViewer /></RequireAuth>} />
             <Route path="/rules" element={<RequireAuth><RulesPage /></RequireAuth>} />
             <Route path="/handbook" element={<RequireAuth><HandbookPage /></RequireAuth>} />
+            <Route path="/notifications" element={<RequireAuth><NotificationsPage /></RequireAuth>} />
             <Route path="/alerts" element={<RequireAuth><AlertsPage /></RequireAuth>} />
             <Route path="*" element={<RequireAuth><NotFound /></RequireAuth>} />
           </Routes>

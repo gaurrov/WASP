@@ -1,0 +1,90 @@
+"""Outgoing channels. A channel either sends or raises ChannelError; the outbox does the rest."""
+
+import logging
+import smtplib
+from dataclasses import dataclass
+from email.message import EmailMessage
+from typing import Protocol
+
+import redis
+
+from app.config import Settings, get_settings
+
+log = logging.getLogger(__name__)
+
+# Dev-only switch that makes the dev mailbox fail, so retries and dead rows can be shown live.
+OUTAGE_KEY = "wasp:notify:dev_mailbox_outage"
+
+
+class ChannelError(Exception):
+    """A delivery attempt failed in a way worth retrying."""
+
+
+@dataclass(frozen=True)
+class Message:
+    to: str
+    subject: str
+    body: str
+
+
+class Channel(Protocol):
+    name: str
+
+    def send(self, message: Message) -> None: ...
+
+
+def outage_active() -> bool:
+    """Whether the simulated outage is on. Fails open (no outage) if Redis can't be reached."""
+    try:
+        return bool(redis.Redis.from_url(get_settings().redis_url).get(OUTAGE_KEY))
+    except redis.RedisError:
+        return False
+
+
+def set_outage(broken: bool) -> None:
+    client = redis.Redis.from_url(get_settings().redis_url)
+    if broken:
+        client.set(OUTAGE_KEY, "1")
+    else:
+        client.delete(OUTAGE_KEY)
+
+
+class DevMailbox:
+    """The default channel: nothing leaves the machine. The delivery row keeps the rendered email,
+    which the admin Delivery tab shows, so delivery can be demonstrated offline."""
+
+    name = "dev_mailbox"
+
+    def send(self, message: Message) -> None:
+        if outage_active():
+            raise ChannelError("The dev mailbox is switched off (simulated outage)")
+
+
+class Smtp:
+    """Plain SMTP through the standard library. Enabled only when WASP_SMTP_HOST is set."""
+
+    name = "smtp"
+
+    def __init__(self, settings: Settings) -> None:
+        self.settings = settings
+
+    def send(self, message: Message) -> None:
+        s = self.settings
+        mail = EmailMessage()
+        mail["From"], mail["To"], mail["Subject"] = s.smtp_from, message.to, message.subject
+        mail.set_content(message.body)
+        try:
+            with smtplib.SMTP(s.smtp_host, s.smtp_port, timeout=10) as server:
+                if s.smtp_starttls:
+                    server.starttls()
+                if s.smtp_user:
+                    server.login(s.smtp_user, s.smtp_password)
+                server.send_message(mail)
+        except (OSError, smtplib.SMTPException) as exc:
+            raise ChannelError(f"{type(exc).__name__}: {exc}") from exc
+
+
+def enabled_channels(settings: Settings | None = None) -> list[Channel]:
+    """The email channel in use: SMTP when configured, otherwise the dev mailbox."""
+    settings = settings or get_settings()
+    return [Smtp(settings)] if settings.smtp_host else [DevMailbox()]
