@@ -148,9 +148,12 @@ def test_average_days_per_stage_comes_from_the_audit_trail(client, world):
     reviewer = world["reviewer"]
     clear_scrutiny(client, reviewer, app_id)
     assert advance(client, reviewer, app_id).status_code == 202
-    stages = {s["stage"]: s for s in export(client, reviewer, "summary").json()["stage_times"]}
-    assert stages["needs_review"]["cases"] == 1 and stages["needs_review"]["average_days"] >= 0
-    assert "ready_for_decision" in stages
+    rows = export(client, reviewer, "summary").json()["stage_times"]
+    labels = [s["label"] for s in rows]
+    assert len(labels) == len(set(labels))  # submitted and processing share one row
+    stages = {s["stage"]: s for s in rows}
+    assert stages["submitted"]["cases"] == 1 and stages["submitted"]["average_days"] >= 0
+    assert "needs_review" in stages and "ready_for_decision" in stages
 
 
 def test_the_audit_log_is_admin_only_filtered_and_paged(client, world):

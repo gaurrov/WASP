@@ -39,7 +39,7 @@ export default function Login() {
       {/* What the product does, shown with a real finding rather than described. */}
       <section className="hidden flex-col justify-between bg-ink px-14 py-12 text-white lg:flex">
         <div className="flex items-center gap-3">
-          <Mark className="size-10 text-[#b9b2f0]" />
+          <Mark className="size-10 text-white" />
           <span className="text-xl font-extrabold tracking-[0.04em]">WASP</span>
         </div>
 
@@ -77,7 +77,7 @@ export default function Login() {
       <section className="flex items-center justify-center px-6 py-12">
         <div className="w-full max-w-sm">
           <div className="mb-10 flex items-center gap-3 lg:hidden">
-            <Mark className="size-9 text-stamp" />
+            <Mark className="size-9 text-ink" />
             <span className="text-lg font-extrabold tracking-[0.04em]">WASP</span>
           </div>
           <h2 className="text-2xl font-bold">Sign in</h2>

@@ -11,7 +11,7 @@ export default function PublicShell({ children }: { children: ReactNode }) {
       <header className="border-b bg-sheet">
         <div className="mx-auto flex max-w-3xl items-center justify-between gap-4 px-5 py-3">
           <Link to="/verify" className="flex items-center gap-3">
-            <Mark className="size-8 text-stamp" />
+            <Mark className="size-8 text-ink" />
             <span className="leading-tight">
               <span className="block font-extrabold tracking-[0.04em]">WASP</span>
               <span className="block text-xs text-muted">Check an approval</span>

@@ -87,7 +87,7 @@ export default function Layout({ children }: { children: ReactNode }) {
     <div className="min-h-screen lg:grid lg:grid-cols-[15rem_1fr]">
       <aside className="border-b bg-paper lg:sticky lg:top-0 lg:flex lg:h-screen lg:flex-col lg:border-r lg:border-b-0">
         <Link to="/" className="flex items-center gap-3 px-5 py-4 lg:py-6">
-          <Mark className="size-9 text-stamp" />
+          <Mark className="size-9 text-ink" />
           <span className="leading-tight">
             <span className="block text-lg font-extrabold tracking-[0.04em]">WASP</span>
             <span className="block text-xs text-muted">AICTE approvals</span>

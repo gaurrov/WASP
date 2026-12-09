@@ -149,13 +149,13 @@ function SummaryView({ data }: { data: NonNullable<ReturnType<typeof useQuery<Aw
   return (
     <div className="space-y-8">
       <div className="grid grid-cols-1 gap-8 lg:grid-cols-2">
-        <Panel title="Average days in each stage">
+        <Panel title="Average time in each stage">
           <table className="w-full text-left">
             <thead className="border-b text-sm text-muted">
               <tr>
                 <th className="px-5 py-2.5 font-medium">Stage</th>
                 <th className="px-5 py-2.5 text-right font-medium">Cases</th>
-                <th className="px-5 py-2.5 text-right font-medium">Average days</th>
+                <th className="px-5 py-2.5 text-right font-medium">Average time</th>
               </tr>
             </thead>
             <tbody className="divide-y">
@@ -163,7 +163,9 @@ function SummaryView({ data }: { data: NonNullable<ReturnType<typeof useQuery<Aw
                 <tr key={s.stage}>
                   <td className="px-5 py-2.5">{s.label}</td>
                   <td className="px-5 py-2.5 text-right">{s.cases}</td>
-                  <td className="px-5 py-2.5 text-right font-bold">{s.average_days}</td>
+                  <td className="px-5 py-2.5 text-right font-bold">
+                    {formatDuration(s.average_days)}
+                  </td>
                 </tr>
               ))}
             </tbody>
@@ -356,4 +358,10 @@ function AuditLog() {
       )}
     </Panel>
   );
+}
+
+function formatDuration(days: number): string {
+  const hours = Math.round(days * 24);
+  if (hours >= 24) return `${days.toFixed(1)} days`;
+  return hours >= 1 ? `${hours} h` : "Under an hour";
 }

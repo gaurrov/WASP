@@ -58,7 +58,6 @@ def main() -> int:
             story = args.stage or "visit_booked"
             if story not in committee.STAGES:
                 raise SystemExit(f"committee stages: {', '.join(committee.STAGES)}")
-            ops.reset()
             case = committee.run(until=story)
             print(
                 f"Loaded committee stage '{story}': http://127.0.0.1:5173/applications/{case.app_id}"
@@ -106,7 +105,6 @@ def rehearse(times: int) -> int:
         print(f"Run {i}/{times}: story 2 passed in {time.perf_counter() - second:.1f}s  ({steps})")
     caught, total = sum(runs[-1].detected.values()), len(runs[-1].detected)
     print(f"\n{times}/{times} rehearsals passed (both stories); {caught}/{total} issues caught.")
-    ops.reset()
     return 0
 
 

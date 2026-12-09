@@ -20,6 +20,7 @@ from app.demo.client import ACCOUNTS, API, Client
 from app.models import ComplianceRule, RegulatorySource, User
 from app.models.enums import RuleStatus, UserRole
 from app.monitoring.tasks import BEAT_HEARTBEAT_KEY
+from app.notifications.channels import set_outage
 from app.storage import get_s3
 
 DEMO_DIR = Path("/data/synthetic/abc_institute")
@@ -39,6 +40,10 @@ def reset() -> None:
     reviews, alerts, their audit events, workflow state, stored files). Keeps users, rules,
     handbook sources and rule-verification history."""
     require_dev()
+    try:
+        set_outage(False)
+    except redis.RedisError:
+        pass  # reset is the recovery path; a Redis outage mustn't block the database cleanup
     with engine.begin() as conn:
         for statement in [
             "DELETE FROM notification_deliveries",
