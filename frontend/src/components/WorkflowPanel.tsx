@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
+import { downloadReport, verifyAudit } from "../reports";
 import {
   ROUTE_LABELS,
   decideApplication,
@@ -376,7 +377,63 @@ const QUIET_EVENTS = new Set(["notification_delivered", "notification_delivery_f
 const MILESTONES = new Set(["application_submitted", "application_resubmitted", "clarification_requested", "application_decided"]);
 
 /** Audit trail. Runs of document events collapse into one entry so decisions stay readable. */
-export function Timeline({ workflow }: { workflow: Workflow }) {
+/** Re-hash the audit chain (and, for one case, its documents) on the server. */
+export function IntegrityCheck({ applicationId }: { applicationId?: string }) {
+  const check = useMutation({ mutationFn: () => verifyAudit(applicationId) });
+  const r = check.data;
+  const mismatched = r?.documents?.mismatched ?? [];
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <Button size="sm" onClick={() => check.mutate()} disabled={check.isPending}>
+        Verify integrity
+      </Button>
+      <span role="status">
+        {r && r.intact && (
+          <Pill tone="pass">
+            Intact: {r.events ?? r.checked} events
+            {r.documents && `, ${r.documents.checked} documents match`}
+          </Pill>
+        )}
+      </span>
+      {r && !r.intact && (
+        <Pill tone="fail">{r.broken ? `Broken at event ${r.broken.seq}` : "Document changed"}</Pill>
+      )}
+      {r && !r.intact && (
+        <div className="w-full">
+          <Notice tone="fail" title="The audit trail does not match its record">
+            {r.broken && (
+              <p className="font-mono text-xs break-all">
+                Event {r.broken.event_id ?? "(global chain)"}: expected{" "}
+                {r.broken.expected.slice(0, 12)}, stored {r.broken.stored.slice(0, 12)}
+              </p>
+            )}
+            {mismatched.map((d) => (
+              <p key={d.id} className="text-sm">Document changed since upload: {d.filename}</p>
+            ))}
+          </Notice>
+        </div>
+      )}
+      {check.isError && <p className="text-sm text-fail">Could not check the trail.</p>}
+    </div>
+  );
+}
+
+/** Zip of the case record, audit chain, findings and documents. Staff only. */
+export function EvidencePackButton({ applicationId }: { applicationId: string }) {
+  const pack = useMutation({
+    mutationFn: () => downloadReport(`applications/${applicationId}/evidence-pack.zip`, { files: "false" }),
+  });
+  return (
+    <>
+      <Button size="sm" onClick={() => pack.mutate()} disabled={pack.isPending}>
+        Evidence pack
+      </Button>
+      {pack.isError && <p className="text-sm text-fail">Could not build the evidence pack.</p>}
+    </>
+  );
+}
+
+export function Timeline({ workflow, actions }: { workflow: Workflow; actions?: ReactNode }) {
   type Row = { label: string; actor: string | null; at: string; milestone: boolean };
   const rows: Row[] = [];
   let run: { counts: Record<string, number>; actor: string | null; at: string } | null = null;
@@ -404,7 +461,7 @@ export function Timeline({ workflow }: { workflow: Workflow }) {
   flush();
 
   return (
-    <Panel title="Audit trail">
+    <Panel title="Audit trail" actions={actions}>
       <ol className="px-5 py-4">
         {rows.map((r, i) => (
           <li key={i} className="relative flex gap-4 pb-4 last:pb-0">

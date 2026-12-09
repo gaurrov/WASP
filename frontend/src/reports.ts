@@ -58,8 +58,26 @@ export const fetchSummary = (f: ReportFilters) => api<Summary>(`/reports/summary
 export const fetchAuditLog = (p: Record<string, string | number | undefined>) =>
   api<AuditPage>(`/reports/audit-log${query(p)}`);
 
-/** Download a CSV through an authenticated request (a plain link can't send the token). */
-export async function downloadCsv(path: string, params: Record<string, string | undefined>): Promise<number> {
+export interface IntegrityResult {
+  intact: boolean;
+  checked?: number;
+  events?: number;
+  chains?: number;
+  broken: {
+    event_id?: string;
+    application_id?: string | null;
+    seq: number;
+    expected: string;
+    stored: string;
+  } | null;
+  documents?: { checked: number; mismatched: { id: string; filename: string }[] };
+}
+
+export const verifyAudit = (applicationId?: string) =>
+  api<IntegrityResult>(`/reports/audit/verify${query({ application_id: applicationId })}`);
+
+/** Download a CSV or zip through an authenticated request (a plain link can't send the token). */
+export async function downloadReport(path: string, params: Record<string, string | undefined>): Promise<number> {
   const res = await fetch(`/api/reports/${path}${query(params)}`, {
     headers: { Authorization: `Bearer ${tokenStore.get() ?? ""}` },
   });

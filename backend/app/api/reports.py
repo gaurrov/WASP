@@ -5,8 +5,13 @@ elsewhere. Institutions have no access. The state filter narrows what is shown; 
 region is only the default the screen starts with.
 """
 
+import hashlib
+import io
+import json
 import uuid
+import zipfile
 from datetime import UTC, date, datetime
+from pathlib import PurePath
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -17,13 +22,23 @@ from sqlalchemy.orm import Session
 
 from app import reports
 from app.api.alerts import visible as visible_alerts
-from app.api.applications import load_application
-from app.audit import record_event
+from app.api.applications import build_detail, load_application
+from app.api.documents import fetch_bytes
+from app.audit import record_event, verify_chain
 from app.auth import require_roles
 from app.db import get_db
 from app.journey import ROUTE_LABELS
 from app.milestones import template_for
-from app.models import Alert, Application, Institution, User, WorkflowEvent
+from app.models import (
+    Alert,
+    Application,
+    ComplianceRule,
+    Document,
+    Finding,
+    Institution,
+    User,
+    WorkflowEvent,
+)
 from app.models.enums import AlertStatus, ApplicationStatus, UserRole, WorkflowRoute
 from app.monitoring.scan import OPEN
 from app.public import case_reference
@@ -134,6 +149,139 @@ def audit_csv(
     rows = reports.audit_rows(db, reports.audit_query(application_id, None, event_type, filters))
     recorded = {**filters.recorded(), **({"event_type": event_type} if event_type else {})}
     return download(db, user, "audit", reports.AUDIT_COLUMNS, rows, recorded, application_id)
+
+
+# --- Integrity and evidence ---------------------------------------------------------------
+
+
+def document_mismatches(db: Session, application_id: uuid.UUID) -> dict[str, Any]:
+    """Re-hash each stored document of the case against its recorded sha256."""
+    docs = db.scalars(select(Document).where(Document.application_id == application_id)).all()
+    mismatched = [
+        {"id": str(d.id), "filename": d.filename}
+        for d in docs
+        if hashlib.sha256(fetch_bytes(d)).hexdigest() != d.sha256
+    ]
+    return {"checked": len(docs), "mismatched": mismatched}
+
+
+@router.get("/audit/verify")
+def verify_audit(user: Staff, db: DB, application_id: uuid.UUID | None = None) -> dict[str, Any]:
+    """Re-hash the audit chain. One case also re-hashes its documents. Read only, not audited."""
+    if application_id is not None:
+        load_application(db, application_id, user)  # 404 when the case isn't theirs to see
+        chain = verify_chain(db, application_id)
+        documents = document_mismatches(db, application_id)
+        return {
+            **chain,
+            "intact": chain["intact"] and not documents["mismatched"],
+            "documents": documents,
+        }
+    if user.role != UserRole.ADMIN:
+        raise HTTPException(status_code=403, detail="Choose a case: the whole log is admin only")
+    # shortcut: loads every event; paginate per chain if the log passes ~1e5 rows.
+    heads = db.scalars(select(WorkflowEvent.application_id).distinct()).all()
+    broken = None
+    for head in heads:
+        result = verify_chain(db, head)
+        if not result["intact"]:
+            broken = {"application_id": str(head) if head else None, **result["broken"]}
+            break
+    events = db.scalar(select(func.count(WorkflowEvent.id)))
+    return {"intact": broken is None, "chains": len(heads), "events": events, "broken": broken}
+
+
+@router.get("/applications/{application_id}/evidence-pack.zip")
+def evidence_pack(
+    application_id: uuid.UUID, user: Staff, db: DB, files: bool = False
+) -> StreamingResponse:
+    """A case's record, audit chain, findings and documents in one zip for an outside auditor."""
+    application = load_application(db, application_id, user)
+    record_event(
+        db,
+        "evidence_pack_exported",
+        application_id=application.id,
+        actor_id=user.id,
+        files=files,
+    )
+    db.commit()  # the export is itself the last event in events.json
+    events = db.scalars(
+        select(WorkflowEvent)
+        .where(WorkflowEvent.application_id == application.id)
+        .order_by(WorkflowEvent.seq)
+    ).all()
+    findings = db.execute(
+        select(Finding, ComplianceRule)
+        .join(ComplianceRule, ComplianceRule.id == Finding.rule_id)
+        .where(Finding.application_id == application.id)
+        .order_by(ComplianceRule.rule_code)
+    ).all()
+    docs = db.scalars(
+        select(Document).where(Document.application_id == application.id).order_by(Document.id)
+    ).all()
+    parts: dict[str, Any] = {
+        "case.json": build_detail(db, application, user).model_dump(mode="json"),
+        "events.json": [
+            {
+                "id": e.id,
+                "seq": e.seq,
+                "event_type": e.event_type,
+                "from_status": e.from_status,
+                "to_status": e.to_status,
+                "actor_id": e.actor_id,
+                "payload": e.payload,
+                "created_at": e.created_at,
+                "prev_hash": e.prev_hash,
+                "hash": e.hash,
+            }
+            for e in events
+        ],
+        "findings.json": [
+            {
+                "rule_code": rule.rule_code,
+                "version": rule.version,
+                "status": f.status,
+                "severity": f.severity,
+                "reason": f.reason,
+                "evidence_fact_ids": f.evidence_fact_ids,
+                "source_chunk_ids": f.source_chunk_ids,
+                "is_current": f.is_current,
+                "details": f.details,
+            }
+            for f, rule in findings
+        ],
+        "documents.json": [
+            {
+                "id": d.id,
+                "filename": d.filename,
+                "doc_type": d.doc_type,
+                "sha256": d.sha256,
+                "is_current": d.is_current,
+            }
+            for d in docs
+        ],
+        "verification.json": verify_chain(db, application.id),
+    }
+    buf = io.BytesIO()
+    # shortcut: in-memory zip; stream to a temp file if packs with files exceed ~100 MB.
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        for name, body in parts.items():
+            zf.writestr(name, json.dumps(body, default=str, indent=2))
+        if files:
+            for d in docs:
+                zf.writestr(f"files/{d.id}-{PurePath(d.filename).name}", fetch_bytes(d))
+    buf.seek(0)
+    ref = case_reference(application).replace("/", "-")
+    return StreamingResponse(
+        buf,
+        media_type="application/zip",
+        headers={
+            "Content-Disposition": (
+                f'attachment; filename="wasp-evidence-{ref}-{datetime.now(UTC):%Y-%m-%d}.zip"'
+            ),
+            "Cache-Control": "no-store",
+        },
+    )
 
 
 # --- Summary ------------------------------------------------------------------------------

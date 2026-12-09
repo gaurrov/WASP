@@ -2,7 +2,7 @@ import uuid
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import DateTime, ForeignKey, String, Text, func
+from sqlalchemy import BigInteger, DateTime, ForeignKey, String, Text, UniqueConstraint, func
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -78,6 +78,10 @@ class WorkflowEvent(IdMixin, Base):
     """Append-only audit log of state transitions and significant actions."""
 
     __tablename__ = "workflow_events"
+    # A race that slipped past the chain lock fails loudly instead of forking the chain.
+    __table_args__ = (
+        UniqueConstraint("application_id", "seq", name="uq_workflow_events_chain_seq"),
+    )
 
     application_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("applications.id"), index=True
@@ -88,3 +92,7 @@ class WorkflowEvent(IdMixin, Base):
     actor_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"))
     payload: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    # Hash chain, one per application (null application_id is its own chain). See app/audit.py.
+    seq: Mapped[int] = mapped_column(BigInteger)
+    prev_hash: Mapped[str] = mapped_column(String(64))
+    hash: Mapped[str] = mapped_column(String(64))
