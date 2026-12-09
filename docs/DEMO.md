@@ -46,7 +46,9 @@ Open three browser windows (each origin keeps its own login):
 | Reviewer | http://127.0.0.1:5173 | reviewer@wasp.dev |
 | Admin | private/incognito window, http://localhost:5173 | admin@wasp.dev |
 
-Password for all: `wasp1234`. Have `data/synthetic/abc_institute/` open in the file picker.
+Password for all: `wasp1234`. Two more accounts exist for the queue demo below:
+`reviewer2@wasp.dev` (a second reviewer to assign cases to) and `committee@wasp.dev` (a committee
+officer, who only ever sees cases at an EVC or SAC/SHC stage). Have `data/synthetic/abc_institute/` open in the file picker.
 
 ## 3. Run sheet (~7 min)
 
@@ -55,7 +57,7 @@ Password for all: `wasp1234`. Have `data/synthetic/abc_institute/` open in the f
 | 1 | 0:00 | Institution | Open the application. Point at the checklist, field counts, "3 to verify" on `certificate_09.pdf`. | "An institution has uploaded 41 documents. WASP has already read every one: native text, and OCR for scans." |
 | 2 | 0:40 | Institution | Click `certificate_09.pdf`. Click the amber *Holder name*. | "This is a bad photocopy. Every value is linked to where it was read on the page, with a confidence. Below 80% it's never trusted: it goes to a human." |
 | 3 | 1:20 | Institution | Back → **Submit for review** (side panel) → accept the missing-document warning. | "They submit with a document missing. We don't block; we record it." |
-| 4 | 1:40 | Reviewer | Review queue → the application. Walk the findings top-down. Click one evidence chip. | "Seven rules ran in under a second. Missing building certificate. 3 of 20 faculty have no certificate. 'S. Priya' versus 'S. Priyaa'. 20 faculty for 480 students against 1:20. Fire NOC expiring in 30 days. Each finding shows its evidence, and the clause it enforces." |
+| 4 | 1:40 | Reviewer | Work queue → *Unassigned* → **Claim** the application, then open it. Walk the findings top-down. Click one evidence chip. | "Seven rules ran in under a second. Missing building certificate. 3 of 20 faculty have no certificate. 'S. Priya' versus 'S. Priyaa'. 20 faculty for 480 students against 1:20. Fire NOC expiring in 30 days. Each finding shows its evidence, and the clause it enforces." |
 | 5 | 2:50 | Reviewer | Point at a **provisional** badge and its *where this norm comes from*. | "Rules encoding AICTE norms stay provisional until an officer verifies them against the handbook clause. The system never pretends a number is official." |
 | 6 | 3:10 | Reviewer | **Request clarification…** → type a short message → send. | "The case is now paused, waiting for the institution, and the clock starts on their response." |
 | 7 | 3:30 | Institution | Refresh. Banner + alert badge. **Replace** `certificate_02.pdf` with `certificate_02_corrected.pdf`; **Upload** `building_certificate.pdf` → **Resubmit**. | "They fix exactly what was asked." |
@@ -65,6 +67,18 @@ Password for all: `wasp1234`. Have `data/synthetic/abc_institute/` open in the f
 | 11 | 5:45 | Admin | **Alerts** → *Check as of* a date 40 days ahead → **Run monitoring now**. | "Fast-forward 40 days: the NOC has expired, the alert is critical and escalated." |
 | 12 | 6:10 | Institution | Alert → **Upload renewal** → `fire_noc_renewed.pdf`. Show it moved to *Resolved*. | "A renewed certificate closes the alert by itself. Nobody ticks a box; the data proves it." |
 | 13 | 6:35 | Reviewer | Scroll to the **Audit trail**. | "Every upload, extraction, rule run, review, decision and alert, with who and when." |
+
+### Optional: routing and queues (~2 min, after step 3)
+
+| Window | Do | Say |
+|---|---|---|
+| Institution | **New application**. Switch the type between *Extension of Approval*, *Increase in Intake* and *New Programme* and watch **Where this will go**. | "The applicant doesn't choose the route. Rules decide it from the type and the intake, and the panel says which rule and why. It's marked provisional: nobody has checked that mapping against the handbook yet." |
+| Admin | Open a case in scrutiny → **Approval route** → **Change route** with a reason. | "An administrator can override it, with a reason, until the case leaves scrutiny. It's in the audit trail." |
+| Reviewer | **Work queue**: Unassigned, then **Assign** a case to *AICTE reviewer, second*. | "Each stage belongs to a role. Scrutiny is the reviewer's, EVC is the committee's. A case is claimed or assigned, and the assignment clears itself when the case moves to a stage someone else owns." |
+| Committee officer | Sign in as `committee@wasp.dev` (use a case on the *Scrutiny and EVC* route, advanced to EVC). | "Same data, different queue. The committee officer sees only committee stages, can read the findings but can't review, clarify or decide." |
+
+Only an administrator changes a route, and the institution never sees who holds its case, only
+the role.
 
 ## 4. If something goes wrong
 

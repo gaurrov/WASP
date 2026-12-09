@@ -121,13 +121,15 @@ If a container fails with *port is already allocated* or *ports are not availabl
 on your machine holds that port: stop it, or for Postgres pick a free port with `WASP_DB_PORT`.
 
 On first start the backend runs migrations, creates the storage bucket, syncs the rules and seeds
-three demo accounts. The password for all of them is `wasp1234`.
+the demo accounts. The password for all of them is `wasp1234`.
 
 | Role | Email | Can |
 |---|---|---|
 | Institution | institution@wasp.dev | Create applications, upload documents, submit, respond to clarifications |
-| Reviewer | reviewer@wasp.dev | Review queue, findings, clarifications, decisions, handbook search |
-| Administrator | admin@wasp.dev | Everything a reviewer can, plus load handbooks and verify rules |
+| Reviewer | reviewer@wasp.dev | Work queue, claim and assign cases, findings, clarifications, decisions, handbook search |
+| Reviewer (second) | reviewer2@wasp.dev | The same, so cases have someone else to be assigned to |
+| Committee officer | committee@wasp.dev | The queue of cases at an EVC or SAC/SHC stage; read-only findings; advance their own stage. Never reviews findings, clarifies, approves or rejects |
+| Administrator | admin@wasp.dev | Everything a reviewer can, plus change a case's route, load handbooks and verify rules |
 
 To try the full story with prepared documents:
 
@@ -181,7 +183,9 @@ WASP/
 | `storage.py` | S3 client and bucket bootstrap | `get_s3()`, `ensure_bucket()` |
 | `worker.py` | Celery app, queue routing, eager mode for tests | `celery -A app.worker worker` |
 | `audit.py` | Append-only event log written in the caller's transaction | `record_event(...)` |
-| `checklists.py` | Required documents per application type (**placeholder**, see limitations) | `APPLICATION_TYPES` |
+| `checklists.py` | Required documents per application type (**placeholder**, see limitations): extension of approval, increase in intake, new programme | `APPLICATION_TYPES` |
+| `routing.py` + `routing.yaml` | Derives the approval route from the application type, declared values and the institution's state. Versioned, provisional entries; no match falls back to `scrutiny_only`. Also owns the stage ladder of each route | `derive_route()`, `ROUTE_STAGES` |
+| `queues.py` | Who holds a case: the stage-to-owner map, `owner_of()`, assignment clearing, committee-officer visibility, queue timing | `owner_of()`, `committee_visibility()` |
 | `seed.py` | Idempotent bootstrap: bucket, demo users, rules sync, checkpoint tables | `python -m app.seed` |
 | `synthetic.py` | Deterministic synthetic document set with ground truth and planted issues (scans use seeded noise, so OCR results are reproducible) | `python -m app.synthetic` |
 
@@ -189,8 +193,9 @@ WASP/
 
 Thin routers: validate input, enforce visibility, call domain modules, return Pydantic models.
 Visibility rules live in `applications.load_application()` and are reused everywhere: institution
-users see only their own applications, reviewers never see drafts, admins see all; anything not
-visible is a **404** (not 403) so existence isn't leaked.
+users see only their own applications, reviewers never see drafts, committee officers see only
+cases at a committee stage (or assigned to them, or that they handled), admins see all; anything
+not visible is a **404** (not 403) so existence isn't leaked.
 
 | Router | Covers |
 |---|---|
@@ -200,14 +205,16 @@ visible is a **404** (not 403) so existence isn't leaked.
 | `documents.py` | extracted facts and page geometry, original file, rendered page PNGs, re-extraction |
 | `findings.py` | findings with evidence, citations and latest review; re-evaluate |
 | `regulatory.py` | handbook sources (upload, re-ingest), hybrid search, rules list, clause candidates, rule verification |
-| `workflow.py` | case status and audit timeline, finding review, clarification request, approve/reject |
+| `workflow.py` | case status and audit timeline, finding review, clarification request, stage advance/revert, approve/reject |
+| `routing.py` | route preview, routing rules list, admin route override |
+| `queues.py` | role-specific queues, claim / assign / unassign, staff picker |
 
 #### `models/` — persistence (SQLAlchemy 2, Alembic migrations in `backend/alembic/`)
 
 | File | Tables |
 |---|---|
 | `identity.py` | `institutions` (tenants), `users` (role, optional institution) |
-| `application.py` | `applications` (declared values, status, clarification, decision), `documents` (versions, extraction results, page geometry), `extracted_facts` (value, raw text, confidence, page, bbox) |
+| `application.py` | `applications` (declared values, status, `routing` record, `assigned_to_id`, clarification, decision), `documents` (versions, extraction results, page geometry), `extracted_facts` (value, raw text, confidence, page, bbox) |
 | `regulatory.py` | `regulatory_sources` (edition, effective dates, ingest status), `regulatory_chunks` (clause text, `vector(384)` embedding, generated `tsvector`), `compliance_rules` (versioned definitions + verification state) |
 | `compliance.py` | `findings` (status, evidence fact ids, citation chunk ids, `is_current`), `review_decisions`, `alerts` (used from M5), `workflow_events` (audit log) |
 | `enums.py` | All status enums, stored as VARCHAR so adding a value needs no migration |
@@ -299,6 +306,25 @@ unexpected result; `load --stage S` recovers a live demo at any point.
 **To add a monitored obligation:** write a detector `(db, application, now) -> list[Obligation]`
 in `obligations.py`, add it to `DETECTORS`, give it a stable `dedup_key`, and add a test.
 
+**Routing configuration.** `app/routing.yaml` holds the entries (`code`, `version`, `status`,
+`priority`, `applies_to` with optional `when` conditions on declared values and a `states` list,
+`route`, `reason`, `norm_note`). Selection: the latest *active* version of each code, then the
+highest priority that matches. Published versions are never edited: to change a threshold add
+`version: 2`. Every entry is provisional (it carries a `norm_note` saying the mapping is
+illustrative and not yet verified against the handbook).
+
+**To add a routing rule:** add an entry to `routing.yaml` (new `code`, or a new `version` of an
+existing one) and a test in `tests/test_routing.py`. **To add an application type:** a checklist
+in `checklists.py`, an entry in `routing.yaml`, and applicability in `rules.yaml` for any rule
+that should check it (add a new rule version, as `DOC-REQ-001` v2 did).
+
+**Queues and ownership.** `queues.STAGE_OWNER` maps each status to an owner role (reviewer for
+scrutiny and the final decision, committee officer for EVC and SAC/SHC, institution for drafts and
+clarification, the system while checking). `owner_of(application)` is the one place that answers
+"whose turn is it"; an assignee who is deactivated or no longer fits the stage reads as
+unassigned. The assignment is cleared (and audited as `assignment_cleared`) when the case moves
+to a stage its holder can't hold. Staffing events are hidden from institutions' audit trail.
+
 ### Frontend (`frontend/src/`)
 
 React 19 + TypeScript + Vite + Tailwind 4, TanStack Query for server state, lucide icons.
@@ -313,17 +339,19 @@ Atkinson Hyperlegible Next, designed by the Braille Institute for legibility.
 | `auth.tsx` | `AuthProvider` / `useAuth()` backed by `/auth/me` |
 | `applications.ts` | Typed API client for every endpoint |
 | `index.css` | Design tokens (Tailwind `@theme`): ink, paper, stamp violet, status tones; self-hosted font; focus and reduced-motion rules |
-| `components/ui.tsx` | Shared primitives: buttons, panels, pills, notices, fields, page header, date and value formatting, case references |
+| `components/ui.tsx` | Shared primitives: buttons, panels, pills, notices, fields, page header, date and value formatting, case references, `OwnerBadge`, `DueChip`, `QueueTabs` |
 | `pages/Login.tsx` | Sign-in, illustrated with a real finding; demo-account shortcuts in dev |
 | `pages/Dashboard.tsx` | Overview: cases by stage, the reviewer's work list or the institution's applications and next steps, open alerts |
-| `pages/ApplicationsList.tsx` | Institution's applications / reviewer's queue |
-| `pages/NewApplication.tsx` | Create draft with declared values |
+| `pages/ApplicationsList.tsx` | The work queue: tabs from `/queues` (staff: assigned to me, unassigned, with others, with institution, decided; institution: with you, with AICTE, decided), with claim and assign actions |
+| `pages/NewApplication.tsx` | Create draft with declared values; the "Where this will go" panel shows the derived route live |
 | `pages/ApplicationDetail.tsx` | The case file: header with reference, findings, documents (long groups collapse; files needing attention stay visible), audit trail, and a sticky panel for the next step |
 | `pages/DocumentViewer.tsx` | **Evidence viewer**: page images with clickable bounding boxes per extracted value; `?fact=` preselects |
 | `pages/RulesPage.tsx` | Rules, their norms and verification; find and verify clauses |
 | `pages/HandbookPage.tsx` | Upload/index handbook editions; search them |
 | `pages/AlertsPage.tsx` | Alert center (open / resolved / all); admin scan with optional simulated date |
 | `components/AlertCard.tsx` | Alert with severity, status, due date; acknowledge / upload renewal / resolve with note |
+| `components/RoutePanel.tsx` | `RoutePreviewPanel` (new application) and `RouteSummary` (case file, admin "Change route"), with the provisional note |
+| `components/CaseHolder.tsx` | Claim, assign and release controls, used in queue rows and on the case file |
 | `components/Layout.tsx` | Left rail with role-aware navigation and alert count; horizontal on small screens |
 | `components/FindingsPanel.tsx` | Findings with evidence, citations, provisional/expiring badges, per-finding review |
 | `components/WorkflowPanel.tsx` | Clarification and decision notices, the reviewer's decision panel, audit timeline |
@@ -370,7 +398,7 @@ erDiagram
 ## API reference
 
 All under `/api`; interactive docs at http://localhost:8000/docs. **I** = institution,
-**R** = reviewer, **A** = admin.
+**R** = reviewer, **C** = committee officer (committee stages only), **A** = admin.
 
 | Method | Path | Who | Purpose |
 |---|---|---|---|
@@ -378,7 +406,15 @@ All under `/api`; interactive docs at http://localhost:8000/docs. **I** = instit
 | POST | `/auth/login` | — | Get a JWT (form: `username`, `password`) |
 | GET | `/auth/me` | any | Current user |
 | GET | `/application-types` | any | Types and their document checklists |
-| GET/POST | `/applications` | any / I | List visible applications / create a draft |
+| GET/POST | `/applications` | any / I | List visible applications / create a draft. The route is derived, never chosen: a `workflow_route` in the body is ignored |
+| POST | `/routing/preview` | any | The route, stages, rule, reason and provisional flag for a type and declared values (powers "Where this will go") |
+| GET | `/routing/rules` | R, A | Routing entries with versions and norm notes |
+| POST | `/applications/{id}/route` | A | Override the derived route (reason required; only while the case is in scrutiny) |
+| GET | `/queues` | any | The caller's queue in groups: staff get *assigned to me, unassigned, with others, with institution, decided*; institutions get *with you, with AICTE, decided* |
+| POST | `/applications/{id}/claim` | R, C, A | Claim an unassigned case in your queue (409 if someone already holds it) |
+| POST | `/applications/{id}/assign` | R, A | Assign to a user who holds the role that owns the current stage (422 otherwise) |
+| POST | `/applications/{id}/unassign` | R, C, A | Release a case (reviewers and admins any case; others only their own) |
+| GET | `/users?role=` | R, A | Active staff for assignment pickers: id, name, role |
 | GET | `/applications/{id}` | any | Detail, current documents, checklist status |
 | POST | `/applications/{id}/documents` | I | Upload (`file`, `doc_type`, optional `replaces_id`) |
 | DELETE | `/applications/{id}/documents/{doc}` | I | Delete (drafts only) |
@@ -393,9 +429,9 @@ All under `/api`; interactive docs at http://localhost:8000/docs. **I** = instit
 | POST | `/findings/{id}/review` | R, A | Confirm or override (override needs a comment) |
 | POST | `/applications/{id}/clarification` | R, A | Ask the institution to fix findings |
 | POST | `/applications/{id}/decision` | R, A | Approve or reject (approval blocked while findings are unreviewed or confirmed, or committee stages on the route are incomplete) |
-| POST | `/applications/{id}/stage` | R, A | Advance to the next committee stage on the route (EVC, SAC/SHC) or revert one stage; reason required |
+| POST | `/applications/{id}/stage` | R, C, A | Advance to the next committee stage on the route (EVC, SAC/SHC) or revert one stage; reason required |
 | GET | `/applications/{id}/ai-brief` | R, A | Advisory summary of open findings and a draft clarification notice (local LLM if enabled, else built from the findings) |
-| GET | `/applications/analytics` | R, A | Submitted applications by stage and route, pending ones by age, counts by state |
+| GET | `/applications/analytics` | R, C, A | Submitted applications by stage and route, pending ones by age, counts by state |
 | GET/POST | `/regulatory/sources` | R, A / A | List / upload a handbook edition |
 | POST | `/regulatory/sources/{id}/reingest` | A | Re-index |
 | GET | `/regulatory/search?q=` | R, A | Hybrid clause search |
@@ -447,7 +483,7 @@ provides dev defaults.
 | `WASP_MONITORING_INTERVAL_SECONDS` | `3600` (`300` in compose) | Scheduled scan interval |
 | `WASP_EXPIRY_WARNING_DAYS` / `WASP_EXPIRY_URGENT_DAYS` | `90` / `30` | Certificate expiry → medium / high alert |
 | `WASP_CLARIFICATION_RESPONSE_DAYS` | `15` | Institution's response deadline |
-| `WASP_REVIEW_SLA_DAYS` | `7` | Reviewer's target time to act |
+| `WASP_REVIEW_SLA_DAYS` | `7` | Reviewer's target time to act; also the due date on staff queue rows |
 | `WASP_ESCALATE_AFTER_DAYS` | `7` | Overdue this long → escalated |
 | `OMP_THREAD_LIMIT` | `1` (compose) | One Tesseract thread per worker process |
 | `WASP_STORAGE_BACKEND` / `WASP_LOCAL_STORAGE_DIR` | `s3` / `./data/documents` | `local` stores documents in a directory instead of S3 (running without Docker) |
@@ -550,7 +586,10 @@ small PRs; keep `main` demo-able.
 - **Pattern-based extraction.** Works on the layouts it was written for; real documents vary. An
   LLM fallback for fields the patterns miss is planned once a provider is chosen.
 - **Single decision role.** Any reviewer can approve/reject; production needs a separate,
-  authorized approver role.
+  authorized approver role. The committee officer role cannot decide, but a committee stage can
+  still be advanced without recorded visit milestones (milestones are not built yet).
+- **Routing is illustrative.** Which application types need an expert visit, and the intake
+  threshold, are placeholders marked provisional until verified against the handbook.
 - **In-app alerts only.** Email/SMS delivery isn't wired yet; alerts are the notification record,
   so a delivery channel means sending on `alert_raised` / `alert_escalated` events.
 - **Approved applications aren't re-evaluated** when a renewal is uploaded: monitoring clears the
