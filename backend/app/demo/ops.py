@@ -6,18 +6,21 @@ import subprocess
 import sys
 import tempfile
 import time
+import uuid
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
+from typing import Any
 
 import httpx
 import redis
 from sqlalchemy import func, select, text
 
 from app import synthetic
+from app.audit import verify_chain
 from app.config import get_settings
 from app.db import SessionLocal, engine
-from app.demo.client import ACCOUNTS, API, Client
-from app.models import ComplianceRule, RegulatorySource, User
+from app.demo.client import ACCOUNTS, API, Client, DemoError
+from app.models import Application, ComplianceRule, RegulatorySource, User, WorkflowEvent
 from app.models.enums import RuleStatus, UserRole
 from app.monitoring.tasks import BEAT_HEARTBEAT_KEY
 from app.notifications.channels import set_outage
@@ -245,6 +248,45 @@ def preflight() -> bool:
     for status, name, detail in results:
         print(f"  [{status:>4}] {name:<{width}}  {detail}")
     return all(status != "FAIL" for status, _, _ in results)
+
+
+# --- tamper ------------------------------------------------------------------------------
+
+
+def tamper(application_id: uuid.UUID | None = None, undo: bool = False) -> dict[str, Any]:
+    """Edit (or restore) the middle event of a case's audit chain, to show the chain catches it.
+    Defaults to the newest case."""
+    require_dev()
+    with SessionLocal() as db:
+        app_id = application_id or db.scalar(
+            select(Application.id).order_by(Application.created_at.desc()).limit(1)
+        )
+        ids = db.scalars(
+            select(WorkflowEvent.id)
+            .where(WorkflowEvent.application_id == app_id)
+            .order_by(WorkflowEvent.seq)
+        ).all()
+        if not ids:
+            raise SystemExit("No audit events for that case")
+        target = ids[len(ids) // 2]
+        change = "payload - 'tampered'" if undo else "payload || '{\"tampered\": true}'::jsonb"
+        sql = f"UPDATE workflow_events SET payload = {change} WHERE id = :id"
+        db.execute(text(sql), {"id": target})
+        db.commit()
+        return {"application_id": app_id, "event_id": target, "verify": verify_chain(db, app_id)}
+
+
+def tamper_check(application_id: uuid.UUID) -> None:
+    """Rehearsal step: intact, a stored edit is caught at that event, and undo restores it."""
+    with SessionLocal() as db:
+        if not verify_chain(db, application_id)["intact"]:
+            raise DemoError("audit chain not intact before tampering")
+    hit = tamper(application_id)
+    broken = hit["verify"]["broken"]
+    if hit["verify"]["intact"] or broken["event_id"] != str(hit["event_id"]):
+        raise DemoError("tampered event was not reported by the audit chain")
+    if not tamper(application_id, undo=True)["verify"]["intact"]:
+        raise DemoError("audit chain still broken after undo")
 
 
 # --- metrics -----------------------------------------------------------------------------

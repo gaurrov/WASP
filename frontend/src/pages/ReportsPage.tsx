@@ -16,7 +16,8 @@ import {
   formatDateTime,
   inputClass,
 } from "../components/ui";
-import { downloadCsv, fetchAuditLog, fetchSummary, type ReportFilters } from "../reports";
+import { IntegrityCheck } from "../components/WorkflowPanel";
+import { downloadReport, fetchAuditLog, fetchSummary, type ReportFilters } from "../reports";
 
 const STATUSES = [
   ["needs_review", "Scrutiny"],
@@ -117,7 +118,7 @@ function Downloads({ filters }: { filters: ReportFilters }) {
     setError(null);
     setMessage(null);
     try {
-      const rows = await downloadCsv(path, { ...filters });
+      const rows = await downloadReport(path, { ...filters });
       setMessage(`${label}: ${rows} ${rows === 1 ? "row" : "rows"} downloaded. The export is recorded in the audit trail.`);
     } catch (e) {
       setError(e instanceof Error ? e.message : "The export failed.");
@@ -268,10 +269,12 @@ function AuditLog() {
       title="Audit log"
       className="mt-8"
       actions={
+        <>
+        <IntegrityCheck />
         <Button
           size="sm"
           onClick={() =>
-            downloadCsv("audit.csv", {
+            downloadReport("audit.csv", {
               event_type: eventType,
               application_id: badId ? "" : applicationId.trim(),
               date_from: from,
@@ -283,6 +286,7 @@ function AuditLog() {
         >
           <Download size={14} aria-hidden /> Export (CSV)
         </Button>
+        </>
       }
     >
       <div className="grid gap-4 px-5 py-4 sm:grid-cols-2 lg:grid-cols-5">

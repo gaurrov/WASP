@@ -41,7 +41,13 @@ import {
   caseRef,
   formatDate,
 } from "../components/ui";
-import { CaseActions, CaseNotice, Timeline } from "../components/WorkflowPanel";
+import {
+  CaseActions,
+  CaseNotice,
+  EvidencePackButton,
+  IntegrityCheck,
+  Timeline,
+} from "../components/WorkflowPanel";
 
 export default function ApplicationDetail() {
   const { id = "" } = useParams();
@@ -348,7 +354,19 @@ export default function ApplicationDetail() {
 
           {(!isInstitution ? app.status !== "draft" : true) && <ValidityPanel applicationId={app.id} />}
 
-          {workflow?.started && <Timeline workflow={workflow} />}
+          {workflow?.started && (
+            <Timeline
+              workflow={workflow}
+              actions={
+                !isInstitution && (
+                  <>
+                    <IntegrityCheck applicationId={app.id} />
+                    <EvidencePackButton applicationId={app.id} />
+                  </>
+                )
+              }
+            />
+          )}
         </div>
 
         <aside className="space-y-6 lg:sticky lg:top-8">

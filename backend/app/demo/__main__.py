@@ -7,6 +7,7 @@
   python -m app.demo load --story committee --stage visit_booked   # the expert-visit story
   python -m app.demo rehearse --times 5    # run the whole story N times, asserting each step
   python -m app.demo metrics               # measured pitch numbers (writes /data/METRICS.md)
+  python -m app.demo tamper [--application ID] [--undo]   # edit a case's audit chain (dev only)
 
 Stages: draft, submitted, clarification, resubmitted, approved, renewed.
 Committee story stages: intake, scrutiny, claimed, visit_booked, milestones, advanced, approved,
@@ -14,9 +15,11 @@ public. `rehearse` runs the main story, then the committee story.
 """
 
 import argparse
+import json
 import sys
 import time
 import traceback
+import uuid
 from pathlib import Path
 
 from app.demo import committee, ops, scenario
@@ -41,6 +44,9 @@ def main() -> int:
     rehearse_cmd.add_argument("--times", type=int, default=1)
     metrics_cmd = sub.add_parser("metrics")
     metrics_cmd.add_argument("--runs", type=int, default=3)
+    tamper_cmd = sub.add_parser("tamper")
+    tamper_cmd.add_argument("--application", type=uuid.UUID, default=None)
+    tamper_cmd.add_argument("--undo", action="store_true")
     args = parser.parse_args()
 
     if args.command == "prefetch":
@@ -75,6 +81,11 @@ def main() -> int:
         report = ops.metrics(args.runs)
         Path("/data/METRICS.md").write_text(report)
         print(report)
+    elif args.command == "tamper":
+        hit = ops.tamper(args.application, undo=args.undo)
+        state = "restored" if args.undo else "edited"
+        print(f"Event {hit['event_id']} {state} in case {hit['application_id']}.")
+        print(json.dumps(hit["verify"], default=str, indent=2))
     return 0
 
 
@@ -86,6 +97,7 @@ def rehearse(times: int) -> int:
         start = time.perf_counter()
         try:
             demo = scenario.run()
+            ops.tamper_check(demo.app_id)
         except (DemoError, Exception) as exc:  # noqa: BLE001 — report which run/stage broke
             print(f"Run {i}/{times}: FAILED — {exc}")
             traceback.print_exc()

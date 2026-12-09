@@ -132,6 +132,14 @@ as done before the day it was booked for; if you book a later day, use **Resched
 `python -m app.demo rehearse --times 3` runs both stories, asserting each step (the second adds
 about 8 seconds). It resets before each run and leaves the last run's data in place.
 
+### Optional: tamper-evident audit trail (~1 min)
+
+| Window | Do | Say |
+|---|---|---|
+| Reviewer or admin | On a case, press **Verify integrity**: *Intact*. Press **Evidence pack** to download the zip (case, audit chain, findings, document hashes). | "Every event is chained to the one before it. The pack lets an outside auditor re-check the record without trusting us." |
+| Terminal | `docker compose exec backend python -m app.demo tamper`, then **Verify integrity** again: *Broken at event N*. | "Editing one line in the database is caught at that exact event." |
+| Terminal | `docker compose exec backend python -m app.demo tamper --undo`, then verify: *Intact* again. | |
+
 ## 4. If something goes wrong
 
 | Problem | Recovery (in the backend container) |
@@ -176,3 +184,7 @@ model. This demo runs with the internet blocked.
 
 **What did you not build?** Email/SMS delivery of alerts, a separate approver role, integration
 with the AICTE portal, and evaluation on real documents.
+
+**Can the audit trail be trusted?** It is a hash chain per case: editing or deleting an event inside a
+chain is caught at that event. Removing the newest events can't be detected without an external
+anchor (for example, publishing the head hash), which we have not added.

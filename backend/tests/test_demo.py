@@ -77,11 +77,16 @@ def test_rehearse_resets_only_before_each_run(monkeypatch):
     from app.demo import committee
 
     resets = []
+    tampered = []
     monkeypatch.setattr(ops, "reset", lambda: resets.append(1))
-    monkeypatch.setattr(scenario, "run", lambda: SimpleNamespace(timings={}, detected={}))
+    monkeypatch.setattr(ops, "tamper_check", tampered.append)
+    monkeypatch.setattr(
+        scenario, "run", lambda: SimpleNamespace(app_id="case", timings={}, detected={})
+    )
     monkeypatch.setattr(committee, "run", lambda: SimpleNamespace(timings={}, detected={}))
     assert cli.rehearse(2) == 0
     assert len(resets) == 2
+    assert tampered == ["case", "case"]
 
 
 def test_reset_clears_the_outage():
