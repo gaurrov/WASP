@@ -70,6 +70,12 @@ class RuleStatus(StrEnum):
     REVIEWED = "reviewed"
     APPROVED = "approved"
     RETIRED = "retired"
+    PROPOSED = "proposed"  # an app-authored change waiting for a second administrator
+    REJECTED = "rejected"
+
+
+# Versions that apply to new evaluations. Proposed and rejected rows never do.
+LIVE_RULE_STATUSES = (RuleStatus.DRAFT, RuleStatus.REVIEWED, RuleStatus.APPROVED)
 
 
 class ReviewOutcome(StrEnum):

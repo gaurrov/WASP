@@ -65,6 +65,7 @@ def seed() -> None:
             ("reviewer2@wasp.dev", "AICTE reviewer, second", UserRole.REVIEWER, None),
             ("committee@wasp.dev", "EVC officer", UserRole.COMMITTEE_OFFICER, None),
             ("admin@wasp.dev", "WASP Admin", UserRole.ADMIN, None),
+            ("admin2@wasp.dev", "WASP Admin (second)", UserRole.ADMIN, None),
         ] + spread_users
         for email, name, role, institution_id in users:
             user = db.scalar(select(User).where(User.email == email))

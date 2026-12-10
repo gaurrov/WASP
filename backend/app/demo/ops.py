@@ -41,8 +41,9 @@ def require_dev() -> None:
 
 def reset() -> None:
     """Delete all applications and everything hanging off them (documents, facts, findings,
-    reviews, alerts, their audit events, workflow state, stored files). Keeps users, rules,
-    handbook sources and rule-verification history."""
+    reviews, alerts, their audit events, workflow state, stored files). Also deletes rule-change
+    proposals (app-authored versions). YAML rules, handbook sources and verification history stay.
+    """
     require_dev()
     try:
         set_outage(False)
@@ -56,6 +57,7 @@ def reset() -> None:
             "DELETE FROM review_decisions",
             "DELETE FROM alerts",
             "DELETE FROM findings",
+            "DELETE FROM compliance_rules WHERE proposed_by IS NOT NULL",
             "DELETE FROM extracted_facts",
             "DELETE FROM documents",
             "DELETE FROM workflow_events WHERE application_id IS NOT NULL",

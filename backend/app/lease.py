@@ -15,7 +15,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.models import ComplianceRule, Document, ExtractedFact
-from app.models.enums import DocumentType, RuleStatus
+from app.models.enums import LIVE_RULE_STATUSES, DocumentType
 
 LEASE_RULE = "LAND-LEASE-001"
 LEASE_FIELDS = ("tenure", "lessor", "lease_start", "lease_expiry")
@@ -125,7 +125,10 @@ def rule_params(db: Session) -> dict:
     """Params of the latest non-retired LAND-LEASE-001 version, or {} if it isn't loaded."""
     latest = db.scalars(
         select(ComplianceRule)
-        .where(ComplianceRule.rule_code == LEASE_RULE, ComplianceRule.status != RuleStatus.RETIRED)
+        .where(
+            ComplianceRule.rule_code == LEASE_RULE,
+            ComplianceRule.status.in_(LIVE_RULE_STATUSES),
+        )
         .order_by(ComplianceRule.version.desc())
     ).first()
     return latest.params if latest else {}
