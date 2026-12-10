@@ -309,8 +309,9 @@ export default function ApplicationDetail() {
                 </div>
               ) : (
                 <p className="px-5 py-4 text-sm text-muted">
-                  Summarise the open findings and draft a clarification notice. Uses the local language
-                  model when one is configured, and the findings alone otherwise.
+                  Summarise the open findings and draft a clarification notice. Uses Gemini or Grok
+                  when a key is configured (a cheaper model for short drafts), then a local model,
+                  and the findings alone otherwise. Advisory only: it never changes a finding.
                 </p>
               )}
             </Panel>

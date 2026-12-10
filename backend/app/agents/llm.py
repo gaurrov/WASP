@@ -1,16 +1,145 @@
-"""Optional in-process local LLM (Hugging Face transformers; no Ollama or network service).
+"""Advisory text generation with cost-aware model routing.
 
-Disabled by default. When disabled, or when torch/transformers or the model are missing, every
-caller gets its deterministic fallback text instead.
+Order of attempts for one request:
+1. Cloud models for the task's tier (Gemini, then Grok by default), skipping any provider without
+   an API key. A light task uses cheap, fast models; only a heavy task pays for the larger ones.
+2. The optional in-process local model (Hugging Face transformers), if enabled.
+3. The caller's deterministic fallback text.
+
+Every result is advisory: nothing here changes a finding or a status. Prompts and keys are never
+logged; each cloud call logs only provider, model, tier, token counts and latency for cost review.
 """
 
 import logging
+import time
+from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
+from typing import Literal
+
+import httpx
 
 from app.config import get_settings
 
 logger = logging.getLogger(__name__)
+
+Tier = Literal["light", "heavy"]
+GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+XAI_URL = "https://api.x.ai/v1/chat/completions"
+
+
+@dataclass(frozen=True)
+class Choice:
+    provider: str  # "gemini" | "xai"
+    model: str
+
+
+def complexity(task: str, user_prompt: str) -> Tier:
+    """Heavy only when the work needs it: a reviewer brief over many findings, or a long prompt.
+    Everything else (short drafts, few items) goes to the cheap tier."""
+    s = get_settings()
+    items = sum(1 for line in user_prompt.splitlines() if line.lstrip().startswith("- "))
+    if len(user_prompt) >= s.llm_heavy_min_chars:
+        return "heavy"
+    if task in s.llm_heavy_tasks and items >= s.llm_heavy_min_items:
+        return "heavy"
+    return "light"
+
+
+def parse_models(spec: str) -> list[Choice]:
+    """Parse "gemini:model-a,xai:model-b" into ordered choices, skipping malformed entries."""
+    out = []
+    for part in spec.split(","):
+        provider, _, model = part.strip().partition(":")
+        if provider in ("gemini", "xai") and model:
+            out.append(Choice(provider, model))
+    return out
+
+
+def candidates(tier: Tier) -> list[Choice]:
+    s = get_settings()
+    keys = {"gemini": s.gemini_api_key, "xai": s.xai_api_key}
+    spec = s.llm_heavy_models if tier == "heavy" else s.llm_light_models
+    return [c for c in parse_models(spec) if keys[c.provider]]
+
+
+def _gemini(c: Choice, system: str, user: str, max_tokens: int) -> tuple[str, dict]:
+    s = get_settings()
+    r = httpx.post(
+        GEMINI_URL.format(model=c.model),
+        headers={"x-goog-api-key": s.gemini_api_key},  # header, never the URL, so it isn't logged
+        json={
+            "systemInstruction": {"parts": [{"text": system}]},
+            "contents": [{"role": "user", "parts": [{"text": user}]}],
+            "generationConfig": {"maxOutputTokens": max_tokens, "temperature": 0.2},
+        },
+        timeout=s.llm_timeout_seconds,
+    )
+    r.raise_for_status()
+    body = r.json()
+    parts = (body.get("candidates") or [{}])[0].get("content", {}).get("parts", [])
+    usage = body.get("usageMetadata", {})
+    return "".join(p.get("text", "") for p in parts).strip(), {
+        "in": usage.get("promptTokenCount"),
+        "out": usage.get("candidatesTokenCount"),
+    }
+
+
+def _xai(c: Choice, system: str, user: str, max_tokens: int) -> tuple[str, dict]:
+    s = get_settings()
+    r = httpx.post(
+        XAI_URL,
+        headers={"Authorization": f"Bearer {s.xai_api_key}"},
+        json={
+            "model": c.model,
+            "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
+            "max_tokens": max_tokens,
+            "temperature": 0.2,
+        },
+        timeout=s.llm_timeout_seconds,
+    )
+    r.raise_for_status()
+    body = r.json()
+    usage = body.get("usage", {})
+    text = (body.get("choices") or [{}])[0].get("message", {}).get("content") or ""
+    return text.strip(), {"in": usage.get("prompt_tokens"), "out": usage.get("completion_tokens")}
+
+
+PROVIDERS = {"gemini": _gemini, "xai": _xai}
+
+
+def _cloud(tier: Tier, system: str, user: str) -> str | None:
+    s = get_settings()
+    # Thinking models spend part of the output budget reasoning, so the heavy tier gets more room.
+    max_tokens = s.llm_heavy_max_tokens if tier == "heavy" else s.llm_light_max_tokens
+    for c in candidates(tier):
+        started = time.monotonic()
+        try:
+            text, usage = PROVIDERS[c.provider](c, system, user, max_tokens)
+        except Exception as exc:  # timeouts, HTTP errors, malformed bodies: try the next model
+            status = getattr(getattr(exc, "response", None), "status_code", "")
+            logger.warning(
+                "LLM %s/%s (%s) failed: %s %s",
+                c.provider,
+                c.model,
+                tier,
+                type(exc).__name__,
+                status,
+            )
+            continue
+        if text:
+            logger.info(
+                "LLM %s/%s tier=%s tokens_in=%s tokens_out=%s ms=%d",
+                c.provider,
+                c.model,
+                tier,
+                usage.get("in"),
+                usage.get("out"),
+                (time.monotonic() - started) * 1000,
+            )
+            return text
+        logger.warning("LLM %s/%s (%s) returned no text", c.provider, c.model, tier)
+    return None
 
 
 @lru_cache(maxsize=1)
@@ -45,11 +174,10 @@ def _load_pipeline():
         return None
 
 
-def generate_text(system_prompt: str, user_prompt: str, fallback: str) -> str:
-    """Generate a response with the local LLM, or return fallback if it is unavailable."""
+def _local(system_prompt: str, user_prompt: str) -> str | None:
     loaded = _load_pipeline()
     if loaded is None:
-        return fallback
+        return None
     tokenizer, model, device = loaded
     try:
         messages = [
@@ -64,7 +192,30 @@ def generate_text(system_prompt: str, user_prompt: str, fallback: str) -> str:
             do_sample=False,
         )
         generated_ids = outputs[0][inputs["input_ids"].shape[1] :]
-        return tokenizer.decode(generated_ids, skip_special_tokens=True).strip() or fallback
+        return tokenizer.decode(generated_ids, skip_special_tokens=True).strip() or None
     except Exception as exc:
         logger.warning("Local LLM generation failed, using fallback: %s", exc)
-        return fallback
+        return None
+
+
+# Successful cloud answers by exact prompt: regenerating an unchanged brief costs nothing.
+# shortcut: per-process and unbounded in time; move to Redis with a TTL if answers must refresh.
+_answers: dict[tuple[str, str, str], str] = {}
+CACHE_SIZE = 256
+
+
+def generate_text(
+    system_prompt: str, user_prompt: str, fallback: str, task: str = "general"
+) -> str:
+    """Cloud model for the task's tier, else the local model, else the deterministic fallback."""
+    tier = complexity(task, user_prompt)
+    key = (tier, system_prompt, user_prompt)
+    if key in _answers:
+        return _answers[key]
+    text = _cloud(tier, system_prompt, user_prompt)
+    if text:
+        if len(_answers) >= CACHE_SIZE:
+            _answers.pop(next(iter(_answers)))  # drop the oldest
+        _answers[key] = text
+        return text
+    return _local(system_prompt, user_prompt) or fallback

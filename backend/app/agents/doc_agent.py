@@ -70,4 +70,5 @@ def analyze_low_confidence_fields(flagged_fields: list[dict[str, Any]]) -> str:
         ),
         user_prompt="Uncertain extracted fields:\n" + "\n".join(lines),
         fallback=fallback,
+        task="field_review",
     )

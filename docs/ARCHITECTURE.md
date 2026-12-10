@@ -253,6 +253,34 @@ uploads still succeed and documents stay `pending` until they are reprocessed.
 
 ---
 
+## AI assistance and model routing
+
+AI never decides. It reads documents (Tesseract OCR and pattern-based field extraction, each field
+with a confidence and its place on the page), finds handbook clauses (local `fastembed` embeddings
+in pgvector), and drafts advisory text that a person edits. Deterministic rules produce every
+finding, and only the competent authority decides.
+
+The advisory text comes from `app/agents/llm.py`. Each request is routed by complexity to keep
+cost down, then falls back step by step:
+
+```mermaid
+flowchart LR
+  T[Task + prompt] --> C{complexity}
+  C -->|reviewer brief with 6+ open findings, or 2,000+ chars| H[Heavy list<br/>Gemini Pro, then Grok]
+  C -->|everything else| L[Light list<br/>Gemini Flash-Lite, then Grok mini]
+  H --> X{answered?}
+  L --> X
+  X -->|no key, error, timeout or empty| M[Local model, if enabled]
+  M -->|unavailable| F[Deterministic text from the findings]
+```
+
+- Providers without a key are skipped, so with no keys nothing leaves the machine.
+- The heavy tier gets a larger output budget because thinking models spend part of it reasoning.
+- Each cloud call logs provider, model, tier, token counts and latency (never the prompt or the
+  key), which is enough to review spend per tier.
+- Prompts tell the model to use only the facts in the findings and never to cite clauses or norms
+  that aren't there.
+
 ## Notifications
 
 `notifications/` holds messages and the outbox. A notification only tells someone what is already

@@ -222,7 +222,10 @@ development defaults. **Set a random secret of at least 32 bytes for `WASP_JWT_S
 | `WASP_FEE_DUE_DAYS` | `30` | Provisional, not a norm: a fee unpaid this long after submission is flagged overdue |
 | `WASP_FEE_GATES_APPROVAL` | `false` | When `true`, approval is refused while a fee is due. Off by default: placeholder amounts must not block a decision |
 | `WASP_STORAGE_BACKEND` / `WASP_LOCAL_STORAGE_DIR` | `s3` / `./data/documents` | `local` stores documents in a directory instead of S3 (running without Docker) |
-| `WASP_LLM_ENABLED` / `WASP_LLM_MODEL_ID` / `WASP_LLM_MAX_NEW_TOKENS` | `false` / empty / `220` | Optional local LLM for the reviewer brief; needs `torch` and `transformers`, which the image doesn't include |
+| `WASP_GEMINI_API_KEY` / `WASP_XAI_API_KEY` | empty | Cloud models for the reviewer brief and clarification draft. Put them in the root `.env` (git-ignored). A provider without a key is skipped |
+| `WASP_LLM_LIGHT_MODELS` / `WASP_LLM_HEAVY_MODELS` | `gemini:gemini-2.5-flash-lite,xai:grok-3-mini` / `gemini:gemini-2.5-pro,xai:grok-4` | `provider:model` lists, tried in order. Check the ids against each provider's current model list |
+| `WASP_LLM_HEAVY_MIN_ITEMS` / `WASP_LLM_HEAVY_MIN_CHARS` | `6` / `2000` | Cost routing: a reviewer brief over 6+ open findings, or any prompt of 2,000+ characters, uses the heavy list; everything else the light one |
+| `WASP_LLM_ENABLED` / `WASP_LLM_MODEL_ID` / `WASP_LLM_MAX_NEW_TOKENS` | `false` / empty / `220` | Optional local LLM, tried after the cloud models; needs `torch` and `transformers`, which the image doesn't include |
 | `OMP_THREAD_LIMIT` | `1` (compose) | One Tesseract thread per worker process |
 
 The optional document authenticity model (`app.agents.train_authenticity`) is only used when
