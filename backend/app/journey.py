@@ -292,7 +292,7 @@ def _institution_action(
         )
     if status == ApplicationStatus.CLOSED:
         return (
-            "Appeal upheld; the case is closed",
+            "Appeal dismissed; the rejection stands and the case is closed",
             "The rejection stands. There is nothing more to do.",
             None,
             [],
@@ -654,7 +654,7 @@ def build_journey(db: Session, application: Application, viewer: User, now: date
                 owner_role=OwnerRole.COMPETENT_AUTHORITY,
                 note=None
                 if closed_out or not appeal.get("hearing_on")
-                else f"Hearing on {appeal['hearing_on']}",
+                else f"Hearing on {date.fromisoformat(appeal['hearing_on']):%d %b %Y}",
                 milestones=[],
             )
         )

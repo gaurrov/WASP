@@ -1,7 +1,19 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
+import Layout from "../components/Layout";
 import { fetchExperts, saveExpert, type Expert, type ExpertInput } from "../panels";
-import { Button, ErrorText, Field, Notice, PageHeader, Panel, Pill, inputClass, textareaClass } from "../components/ui";
+import {
+  Button,
+  ErrorText,
+  Field,
+  Notice,
+  PageHeader,
+  Panel,
+  Pill,
+  inputClass,
+  regionName,
+  textareaClass,
+} from "../components/ui";
 
 // The codes match backend/app/panel_rules.yaml. Changing a discipline means a new rules version.
 const DISCIPLINES: [string, string][] = [
@@ -22,6 +34,7 @@ export default function ExpertsPage() {
   const experts = useQuery({ queryKey: ["experts", q], queryFn: () => fetchExperts({ q }) });
 
   return (
+    <Layout>
     <div className="space-y-6">
       <PageHeader
         title="Expert panel"
@@ -44,13 +57,13 @@ export default function ExpertsPage() {
           />
         }
       >
-        {experts.isPending && <p className="text-muted">Loading…</p>}
+        {experts.isPending && <p className="px-5 py-4 text-muted">Loading…</p>}
         {experts.data && (
           <div className="overflow-x-auto">
             <table className="w-full text-left text-[15px]">
               <thead className="text-sm text-muted">
                 <tr>
-                  <th className="py-2 font-medium">Name</th>
+                  <th className="py-2 pl-5 font-medium">Name</th>
                   <th className="py-2 font-medium">Region</th>
                   <th className="py-2 font-medium">Disciplines</th>
                   <th className="py-2 font-medium">Load this month</th>
@@ -61,14 +74,14 @@ export default function ExpertsPage() {
               <tbody>
                 {experts.data.map((e) => (
                   <tr key={e.id} className="border-t">
-                    <td className="py-2">
+                    <td className="py-2 pl-5">
                       {e.name} <span className="block text-sm text-muted">{e.email}</span>
                     </td>
-                    <td className="py-2">{e.region === "unmapped" ? "Unmapped" : e.region}</td>
+                    <td className="py-2">{regionName(e.region)}</td>
                     <td className="py-2">{e.disciplines.map(label).join(", ") || "None"}</td>
                     <td className="py-2">{e.load_this_month}</td>
                     <td className="py-2">{e.is_active ? "Yes" : <Pill>Inactive</Pill>}</td>
-                    <td className="py-2 text-right">
+                    <td className="py-2 pr-5 text-right">
                       <Button size="sm" variant="ghost" onClick={() => setEditing(e)}>
                         Edit
                       </Button>
@@ -77,7 +90,7 @@ export default function ExpertsPage() {
                 ))}
               </tbody>
             </table>
-            {experts.data.length === 0 && <p className="py-4 text-muted">No experts match.</p>}
+            {experts.data.length === 0 && <p className="px-5 py-4 text-muted">No experts match.</p>}
           </div>
         )}
       </Panel>
@@ -93,6 +106,7 @@ export default function ExpertsPage() {
         />
       )}
     </div>
+    </Layout>
   );
 }
 

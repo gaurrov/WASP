@@ -11,10 +11,14 @@ import {
 } from "../applications";
 import { Button, ErrorText, Field, Panel, Pill, inputClass, statusLabel, textareaClass } from "./ui";
 
+const AFTER_DECISION = new Set<ApplicationStatus>(["approved", "rejected", "appeal_filed", "closed"]);
+
 /** The stages a case will pass through, in plain words, with its bookends. */
 function StageList({ stages, current }: { stages: ApplicationStatus[]; current?: ApplicationStatus }) {
   const steps = ["Submitted", ...stages.map(statusLabel), "Decision"];
-  const here = current ? stages.indexOf(current) + 1 : -1;
+  const at = current ? stages.indexOf(current) : -1;
+  // Before the first stage a case sits at "Submitted"; once decided (or under appeal), at "Decision".
+  const here = !current ? -1 : at >= 0 ? at + 1 : AFTER_DECISION.has(current) ? steps.length - 1 : 0;
   return (
     <ol className="divide-y text-sm">
       {steps.map((label, i) => (

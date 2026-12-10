@@ -50,7 +50,7 @@ export const NEXT_STEP: Record<ApplicationStatus, string> = {
   ready_for_decision: "Awaiting final decision",
   clarification_requested: "Respond to the clarification request",
   approved: "Approved; keep certificates current",
-  rejected: "Rejected; see the reviewer's reason",
+  rejected: "Rejected; see the reason given",
   appeal_filed: "Appeal with the competent authority",
   closed: "Closed; the rejection was upheld",
 };

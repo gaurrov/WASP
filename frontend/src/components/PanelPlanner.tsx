@@ -11,7 +11,7 @@ import {
   type PlanResult,
   type PlannedMember,
 } from "../panels";
-import { Button, ErrorText, Field, Notice, Pill, inputClass, textareaClass } from "./ui";
+import { Button, ErrorText, Field, Notice, Pill, inputClass, regionName, textareaClass } from "./ui";
 
 const todayIso = () => new Date().toISOString().slice(0, 10);
 
@@ -20,7 +20,7 @@ const DISCIPLINE_TEXT = { exact: "exact match", allied: "allied discipline", non
 function reasonLines(m: PlannedMember): string[] {
   const r = m.reasons;
   return [
-    r.same_region ? `Same region (${r.region})` : `Region: ${r.region}`,
+    r.same_region ? `Same region (${regionName(r.region)})` : `Region: ${regionName(r.region)}`,
     `Discipline: ${DISCIPLINE_TEXT[r.discipline]}`,
     `Load ${r.load} of ${r.max_load} this month`,
   ];

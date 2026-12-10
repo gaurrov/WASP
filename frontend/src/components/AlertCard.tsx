@@ -72,14 +72,17 @@ export default function AlertCard({ alert, variant = "card" }: { alert: Alert; v
             {alert.institution_name}
             {alert.due_at && <>, due {formatDate(alert.due_at)}</>}
           </p>
+          {/* Labels and the action sit under the title so a narrow column never squeezes it. */}
+          <div className="mt-2 flex flex-wrap items-center gap-2">
+            <Pill tone={status.tone}>{status.label}</Pill>
+            {tier && <Pill tone={tier.tone}>{tier.label}</Pill>}
+            {renewal && (
+              <Link to={`/applications/${alert.application_id}`} className={buttonClass("primary", "sm")}>
+                Upload renewal
+              </Link>
+            )}
+          </div>
         </div>
-        <Pill tone={status.tone}>{status.label}</Pill>
-        {tier && <Pill tone={tier.tone}>{tier.label}</Pill>}
-        {renewal && (
-          <Link to={`/applications/${alert.application_id}`} className={buttonClass("primary", "sm")}>
-            Upload renewal
-          </Link>
-        )}
       </div>
     );
   }

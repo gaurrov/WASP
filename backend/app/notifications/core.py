@@ -216,7 +216,15 @@ def notify_email(
                 rendered={"to": to, "subject": subject, "body": text},
             )
         )
-    record_event(db, "notification_created", application_id=application.id, kind=kind, title=title)
+    # One outside recipient; the address stays out of the audit trail institutions can read.
+    record_event(
+        db,
+        "notification_created",
+        application_id=application.id,
+        kind=kind,
+        title=title,
+        recipient_count=1,
+    )
     if channels:
         db.info[QUEUED_FLAG] = True
     return db.get(Notification, new_id)

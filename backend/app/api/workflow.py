@@ -414,7 +414,8 @@ def recommend(
 
 @router.post("/applications/{application_id}/decision", status_code=202)
 def decide(application_id: uuid.UUID, body: DecisionIn, user: Authority, db: DB) -> dict[str, str]:
-    """The final decision. Following the recommendation needs no reason; departing from it does."""
+    """The final decision. A rejection always needs a reason; an approval that follows the
+    recommendation doesn't."""
     application = load_application(db, application_id, user)
     if application.status != ApplicationStatus.READY_FOR_DECISION:
         raise HTTPException(status_code=409, detail="This application is not ready for decision")
@@ -425,6 +426,11 @@ def decide(application_id: uuid.UUID, body: DecisionIn, user: Authority, db: DB)
     advice = application.recommendation
     agrees = advice is not None and advice["recommendation"] == body.decision
     reason = body.reason.strip()
+    if body.decision == "reject" and len(reason) < 5:
+        # A rejected institution is owed the grounds: it needs them to comply or to appeal.
+        raise HTTPException(
+            status_code=422, detail="Give the institution the reason for rejecting its application"
+        )
     if agrees:
         reason = reason or AGREED_REASON  # the advice itself stays internal
     elif len(reason) < 5:
@@ -475,7 +481,7 @@ def get_approval_order(application_id: uuid.UUID, user: CurrentUser, db: DB) -> 
     application = load_application(db, application_id, user)
     if application.status != ApplicationStatus.APPROVED:
         raise HTTPException(status_code=409, detail="Only an approved case has an approval order")
-    return Response(approval_order.render(application), media_type="application/pdf")
+    return Response(approval_order.render(db, application), media_type="application/pdf")
 
 
 @router.post("/applications/{application_id}/approval-order/esign")

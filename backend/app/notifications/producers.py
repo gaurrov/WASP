@@ -322,7 +322,11 @@ def appeal_decided(db: Session, application: Application, outcome: str, reason: 
         db,
         "appeal_decided",
         institution_users(db, application),
-        title="Your appeal was upheld" if overturned else "Your appeal was not upheld",
+        title=(
+            "Your appeal succeeded; the application is approved"
+            if overturned
+            else "Your appeal was dismissed; the rejection stands"
+        ),
         body=reason,
         link=case_link(application),
         application=application,

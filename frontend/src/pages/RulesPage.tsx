@@ -32,8 +32,14 @@ import {
 const LIVE = ["draft", "reviewed", "approved"];
 const SEVERITIES: Severity[] = ["info", "low", "medium", "high", "critical"];
 
-function formatParam(value: unknown): string {
-  if (Array.isArray(value)) return value.join(" : ");
+function formatParam(value: unknown, key = ""): string {
+  // A ratio reads as 1 : 2 : 6; other lists (e.g. warning days) as 365, 180, 90.
+  if (Array.isArray(value)) return value.join(key === "ratio" ? " : " : ", ");
+  if (value && typeof value === "object") {
+    return Object.entries(value)
+      .map(([k, v]) => `${k} ${formatParam(v)}`)
+      .join(", ");
+  }
   return String(value);
 }
 
@@ -61,14 +67,14 @@ function diffOf(base: Rule | undefined, change: Rule): [string, string, string][
     const before = JSON.stringify(base.params[key]);
     const after = JSON.stringify(change.params[key]);
     if (before !== after) {
-      rows.push([humanize(key), formatParam(base.params[key]), formatParam(change.params[key])]);
+      rows.push([humanize(key), formatParam(base.params[key], key), formatParam(change.params[key], key)]);
     }
   }
   return rows;
 }
 
 export default function RulesPage() {
-  const { data: rules = [] } = useQuery({ queryKey: ["rules"], queryFn: fetchRules });
+  const { data: rules = [], isLoading, error } = useQuery({ queryKey: ["rules"], queryFn: fetchRules });
   const families = familiesOf(rules);
   const current = families.flatMap((f) => (f.current ? [{ ...f, current: f.current }] : []));
   const regulatory = current.filter((f) => !f.current.internal);
@@ -83,6 +89,9 @@ export default function RulesPage() {
         description="The checks run on every submitted application. Rules that encode an AICTE norm stay provisional until someone confirms the norm against the handbook clause."
       />
 
+      {error && <ErrorText>{error.message}</ErrorText>}
+      {isLoading && <p className="text-muted">Loading the rules…</p>}
+      {!error && !isLoading && (
       <div className="space-y-8">
         {pending.length > 0 && (
           <Panel title="Changes awaiting approval">
@@ -103,9 +112,9 @@ export default function RulesPage() {
           actions={
             unverified > 0 ? (
               <Pill tone="review">{unverified} not yet verified</Pill>
-            ) : (
+            ) : regulatory.length > 0 ? (
               <Pill tone="pass">All verified</Pill>
-            )
+            ) : null
           }
         >
           <ul className="divide-y">
@@ -127,6 +136,7 @@ export default function RulesPage() {
           </ul>
         </Panel>
       </div>
+      )}
 
       <p className="mt-6 text-sm text-muted">
         The baseline is defined in{" "}
@@ -169,7 +179,7 @@ function RuleRow({ rule, versions }: { rule: Rule; versions: Rule[] }) {
               {params.map(([k, v]) => (
                 <div key={k} className="flex gap-1.5">
                   <dt className="text-muted">{humanize(k)}</dt>
-                  <dd className="font-bold">{formatParam(v)}</dd>
+                  <dd className="font-bold">{formatParam(v, k)}</dd>
                 </div>
               ))}
             </dl>

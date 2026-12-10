@@ -8,7 +8,7 @@ from typing import Any
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.models import WorkflowEvent
+from app.models import Application, WorkflowEvent
 
 GENESIS = "0" * 64
 AUDIT_LOCK_CLASS = 26263
@@ -69,6 +69,15 @@ def record_event(
     # Serialise writers to one chain; released at commit or rollback. The two-key form is its own
     # keyspace: the workflow runner's case lock uses the one-key form on the same application id.
     key = str(application_id) if application_id else "global"
+    if application_id is not None:
+        # Take the case row's key-share lock first: the event's foreign key needs it anyway, and
+        # a writer that already holds the row FOR UPDATE then reaches the chain lock unopposed.
+        # Taking the chain lock first deadlocked against such writers.
+        db.execute(
+            select(Application.id)
+            .where(Application.id == application_id)
+            .with_for_update(read=True, key_share=True)
+        )
     db.execute(select(func.pg_advisory_xact_lock(AUDIT_LOCK_CLASS, func.hashtext(key))))
     tail = db.execute(
         select(WorkflowEvent.seq, WorkflowEvent.hash)
