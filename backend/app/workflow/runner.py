@@ -55,7 +55,8 @@ def _case_lock(application_id: uuid.UUID | str) -> Iterator[None]:
 class CaseStatus:
     started: bool
     finished: bool
-    waiting_for: str | None  # "extraction" | "reviewer" | "institution" | None
+    # "extraction" | "reviewer" | "institution" | "appeal" | "appeal_decision" | None
+    waiting_for: str | None
     round: int
     rechecked: list[str]
 

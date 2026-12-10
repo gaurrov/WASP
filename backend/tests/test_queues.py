@@ -79,6 +79,7 @@ def world(client, make_user, make_institution):
         "reviewer2": make_user(UserRole.REVIEWER),
         "committee": make_user(UserRole.COMMITTEE_OFFICER),
         "admin": make_user(UserRole.ADMIN),
+        "authority": make_user(UserRole.COMPETENT_AUTHORITY),
     }
     draft = create(client, inst)
     scrutiny = create(client, inst)
@@ -106,11 +107,13 @@ def world(client, make_user, make_institution):
         ("submitted", OwnerRole.SYSTEM),
         ("processing", OwnerRole.SYSTEM),
         ("needs_review", OwnerRole.REVIEWER),
-        ("ready_for_decision", OwnerRole.REVIEWER),
+        ("ready_for_decision", OwnerRole.COMPETENT_AUTHORITY),
+        ("appeal_filed", OwnerRole.COMPETENT_AUTHORITY),
         ("evc_review", OwnerRole.COMMITTEE_OFFICER),
         ("sac_shc_review", OwnerRole.COMMITTEE_OFFICER),
         ("approved", OwnerRole.NONE),
         ("rejected", OwnerRole.NONE),
+        ("closed", OwnerRole.NONE),
     ],
 )
 def test_stage_ownership_covers_every_status(status, owner):
@@ -128,6 +131,8 @@ def test_stage_ownership_covers_every_status(status, owner):
             "ready_for_decision",
             "approved",
             "rejected",
+            "appeal_filed",
+            "closed",
         ]
     }
 
@@ -411,7 +416,7 @@ def test_assignment_is_cleared_when_the_case_changes_owner(client, world):
         assert db.get(Application, app_id).assigned_to_id is None
     # Reverting hands it back to the committee.
     back = {"action": "revert", "reason": "Back to the visit."}
-    assert post(client, reviewer, f"applications/{app_id}/stage", back).status_code == 202
+    assert post(client, world["authority"], f"applications/{app_id}/stage", back).status_code == 202
     assert status_of(client, reviewer, app_id) == "evc_review"
 
 
@@ -440,7 +445,12 @@ def test_a_deactivated_or_reassigned_assignee_reads_as_unassigned(client, world)
 def test_staff_picker_lists_staff_only(client, world):
     reviewer = world["reviewer"]
     everyone = get(client, reviewer, "users")
-    assert {u["role"] for u in everyone} <= {"reviewer", "committee_officer", "admin"}
+    assert {u["role"] for u in everyone} <= {
+        "reviewer",
+        "committee_officer",
+        "admin",
+        "competent_authority",
+    }
     assert set(everyone[0]) == {"id", "full_name", "role"}
     only = get(client, reviewer, "users?role=committee_officer")
     assert [u["id"] for u in only] == [str(world["committee"].id)]
@@ -472,14 +482,18 @@ def test_a_held_case_can_only_be_worked_by_its_holder_or_an_admin(client, world)
     finding = first_open_finding(client, reviewer, scrutiny)
     review = {"outcome": "confirm", "comment": None}
     ask = {"message": "Please send the papers.", "finding_ids": [finding["id"]]}
-    approve = {"decision": "approve", "reason": "Everything is fine."}
 
     # The non-holder is told who holds it, for every stage-owner action.
     blocked = [
         post(client, reviewer, f"findings/{finding['id']}/review", review),
         post(client, reviewer, f"applications/{scrutiny}/clarification", ask),
         advance(client, reviewer, scrutiny),
-        post(client, reviewer, f"applications/{scrutiny}/decision", approve),
+        post(
+            client,
+            reviewer,
+            f"applications/{scrutiny}/recommendation",
+            {"recommendation": "approve", "reason": "Everything is fine."},
+        ),
         post(client, reviewer, f"applications/{scrutiny}/evaluate"),
     ]
     assert [r.status_code for r in blocked] == [409] * 5

@@ -6,7 +6,7 @@ import pytest
 from app import synthetic
 from app.config import get_settings
 from app.models.enums import UserRole
-from tests.conftest import auth_headers
+from tests.conftest import auth_headers, recommend_and_decide
 from tests.test_applications import upload
 from tests.test_lease import lease_expiry_for, submit_leased_case
 from tests.test_workflow import case, get, post  # noqa: F401  (case is a fixture)
@@ -141,7 +141,7 @@ def test_clarification_deadline(client, case, admin):  # noqa: F811
     ]
 
 
-def test_review_sla_alerts_reviewers_only(client, case, admin):  # noqa: F811
+def test_review_sla_alerts_reviewers_only(client, case, admin, authority):  # noqa: F811
     institution, reviewer, app_id = case
     scan(client, admin, days_from_now=get_settings().review_sla_days + 1)
     sla = [a for a in alerts(client, reviewer) if a["alert_type"] == "review_sla"]
@@ -149,10 +149,11 @@ def test_review_sla_alerts_reviewers_only(client, case, admin):  # noqa: F811
     assert sla[0]["audience"] == "reviewer"
     assert not [a for a in alerts(client, institution) if a["alert_type"] == "review_sla"]
 
-    post(
+    recommend_and_decide(
         client,
         reviewer,
-        f"applications/{app_id}/decision",
+        authority,
+        app_id,
         {"decision": "reject", "reason": "Faculty strength below norm."},
     )
     scan(client, admin, days_from_now=get_settings().review_sla_days + 1)

@@ -38,6 +38,7 @@ class Settings(BaseSettings):
     escalate_after_days: int = 7  # overdue this long → escalated
     evc_schedule_days: int = 10  # a committee stage's visit/hearing is scheduled within this
     evc_report_days: int = 7  # the visit report is due this long after the visit
+    appeal_window_days: int = 30  # provisional, not an APH norm
     milestone_notice_days: int = 2  # alert the committee this many days before a milestone is due
 
     # Notifications (outbox). The dev mailbox is the default channel and needs nothing; setting

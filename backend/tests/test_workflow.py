@@ -5,11 +5,12 @@ import pytest
 
 from app import synthetic
 from app.models.enums import UserRole
-from tests.conftest import auth_headers, complete_milestones
+from tests.conftest import auth_headers, complete_milestones, recommend_and_decide
 from tests.fixtures import demo_documents
 from tests.test_applications import NEW_APP, upload
 
 APPROVE = {"decision": "approve", "reason": "Looks fine overall"}
+REC_APPROVE = {"recommendation": "approve", "reason": "Looks fine overall"}
 
 
 @pytest.fixture
@@ -38,7 +39,7 @@ def findings_by_code(client, user, app_id):
     return {f["rule"]["code"]: f for f in get(client, user, f"applications/{app_id}/findings")}
 
 
-def test_full_review_cycle_with_incremental_revalidation(client, case):
+def test_full_review_cycle_with_incremental_revalidation(client, case, authority):
     institution, reviewer, app_id = case
 
     wf = get(client, reviewer, f"applications/{app_id}/workflow")
@@ -48,7 +49,10 @@ def test_full_review_cycle_with_incremental_revalidation(client, case):
     before = findings_by_code(client, reviewer, app_id)
 
     # Approval needs every open finding reviewed first.
-    assert post(client, reviewer, f"applications/{app_id}/decision", APPROVE).status_code == 409
+    assert (
+        post(client, reviewer, f"applications/{app_id}/recommendation", REC_APPROVE).status_code
+        == 409
+    )
 
     ask = {
         "message": "Upload the building completion certificate and correct S. Priya's certificate.",
@@ -108,7 +112,7 @@ def test_full_review_cycle_with_incremental_revalidation(client, case):
         f"findings/{ratio}/review",
         {"outcome": "override", "comment": "Provisional rule; ratio norm not yet verified."},
     )
-    res = post(client, reviewer, f"applications/{app_id}/decision", APPROVE)
+    res = post(client, reviewer, f"applications/{app_id}/recommendation", REC_APPROVE)
     assert res.status_code == 409
     assert "confirmed" in res.json()["detail"]
 
@@ -120,7 +124,7 @@ def test_full_review_cycle_with_incremental_revalidation(client, case):
     )
     review = findings_by_code(client, reviewer, app_id)["FAC-QUAL-001"]["review"]
     assert review["outcome"] == "override"
-    assert post(client, reviewer, f"applications/{app_id}/decision", APPROVE).status_code == 202
+    assert recommend_and_decide(client, reviewer, authority, app_id, APPROVE).status_code == 202
 
     wf = get(client, reviewer, f"applications/{app_id}/workflow")
     assert wf["finished"] is True
@@ -138,13 +142,13 @@ def test_full_review_cycle_with_incremental_revalidation(client, case):
     } <= events
 
     # A finished case accepts no further decisions.
-    assert post(client, reviewer, f"applications/{app_id}/decision", APPROVE).status_code == 409
+    assert post(client, authority, f"applications/{app_id}/decision", APPROVE).status_code == 409
 
 
-def test_reject(client, case):
+def test_reject(client, case, authority):
     _, reviewer, app_id = case
     reject = {"decision": "reject", "reason": "Faculty strength is below the norm."}
-    assert post(client, reviewer, f"applications/{app_id}/decision", reject).status_code == 202
+    assert recommend_and_decide(client, reviewer, authority, app_id, reject).status_code == 202
     assert get(client, reviewer, f"applications/{app_id}")["status"] == "rejected"
 
 
@@ -172,7 +176,7 @@ def test_reviewer_document_reprocess_reevaluates(client, case):
     assert wf["waiting_for"] == "reviewer"
 
 
-def test_evc_sac_shc_route_revert_analytics_and_ai_brief(client, make_user):
+def test_evc_sac_shc_route_revert_analytics_and_ai_brief(client, make_user, authority):
     institution = make_user(UserRole.INSTITUTION)
     reviewer = make_user(UserRole.REVIEWER)
     admin = make_user(UserRole.ADMIN)
@@ -205,7 +209,10 @@ def test_evc_sac_shc_route_revert_analytics_and_ai_brief(client, make_user):
             assert res.status_code == 201
 
     # Direct final approval is blocked until EVC and SAC/SHC stages complete
-    assert post(client, reviewer, f"applications/{app_id}/decision", APPROVE).status_code == 409
+    assert (
+        post(client, reviewer, f"applications/{app_id}/recommendation", REC_APPROVE).status_code
+        == 409
+    )
 
     # Advance Scrutiny -> EVC
     assert (
@@ -277,5 +284,5 @@ def test_evc_sac_shc_route_revert_analytics_and_ai_brief(client, make_user):
     assert len(analytics["by_region"]) >= 1
 
     # Final approval now succeeds
-    assert post(client, reviewer, f"applications/{app_id}/decision", APPROVE).status_code == 202
+    assert post(client, authority, f"applications/{app_id}/decision", APPROVE).status_code == 202
     assert get(client, reviewer, f"applications/{app_id}")["status"] == "approved"

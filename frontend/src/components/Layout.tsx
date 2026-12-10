@@ -11,6 +11,7 @@ const ROLE_LABEL = {
   institution: "Institution",
   reviewer: "AICTE reviewer",
   committee_officer: "Committee officer",
+  competent_authority: "Competent authority",
   admin: "Administrator",
 };
 

@@ -34,9 +34,9 @@ const COMMITTEE_STAGES_TILES: { label: string; statuses: ApplicationStatus[] }[]
 const STAGES: { label: string; statuses: ApplicationStatus[] }[] = [
   { label: "Scrutiny review", statuses: ["needs_review", "submitted", "processing"] },
   { label: "EVC / SAC-SHC", statuses: ["evc_review", "sac_shc_review"] },
-  { label: "Ready for decision", statuses: ["ready_for_decision"] },
+  { label: "Ready for decision", statuses: ["ready_for_decision", "appeal_filed"] },
   { label: "With institution", statuses: ["clarification_requested"] },
-  { label: "Decided", statuses: ["approved", "rejected"] },
+  { label: "Decided", statuses: ["approved", "rejected", "closed"] },
 ];
 
 /** A short status hint for list rows. The case file's next-action card says what to do and by when. */
@@ -51,6 +51,8 @@ export const NEXT_STEP: Record<ApplicationStatus, string> = {
   clarification_requested: "Respond to the clarification request",
   approved: "Approved; keep certificates current",
   rejected: "Rejected; see the reviewer's reason",
+  appeal_filed: "Appeal with the competent authority",
+  closed: "Closed; the rejection was upheld",
 };
 
 export default function Dashboard() {

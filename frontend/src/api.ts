@@ -1,6 +1,6 @@
 const TOKEN_KEY = "wasp.token";
 
-export type Role = "institution" | "reviewer" | "committee_officer" | "admin";
+export type Role = "institution" | "reviewer" | "committee_officer" | "admin" | "competent_authority";
 
 /** Reviewers and admins review findings and decide; committee officers only work their stage. */
 export const canReview = (role?: Role) => role === "reviewer" || role === "admin";

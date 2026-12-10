@@ -36,6 +36,11 @@ class Application(IdMixin, TimestampMixin, Base):
     clarification: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
     # Final authorized decision: {decision, reason, decided_by, decided_at}.
     decision: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    # The reviewer's advice before the authority decides: {recommendation, reason, by, at, source}.
+    recommendation: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    # Appeal against a rejection: {grounds, filed_by, filed_at, hearing_on, outcome, reason,
+    # decided_by, decided_at}.
+    appeal: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
 
     documents: Mapped[list["Document"]] = relationship(back_populates="application")
     assigned_to: Mapped[User | None] = relationship(foreign_keys=[assigned_to_id], lazy="joined")

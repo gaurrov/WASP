@@ -58,6 +58,7 @@ class CommitteeStory:
     reviewer: Client = field(default_factory=lambda: Client("reviewer"))
     committee: Client = field(default_factory=lambda: Client("committee"))
     admin: Client = field(default_factory=lambda: Client("admin"))
+    authority: Client = field(default_factory=lambda: Client("authority"))
     app_id: str = ""
     reference: str = ""
     timings: dict[str, float] = field(default_factory=dict)
@@ -159,7 +160,7 @@ class CommitteeStory:
         )
         self.check(
             "reviewer can't decide at the committee stage",
-            self.denied(self.reviewer, f"/applications/{self.app_id}/decision", decision) == 409,
+            self.denied(self.reviewer, f"/applications/{self.app_id}/decision", decision) == 403,
         )
 
     def visit_booked(self) -> None:
@@ -234,11 +235,12 @@ class CommitteeStory:
         self.stage_action(self.committee, "advance", "Every milestone is recorded.")
         self.wait_status("ready_for_decision")
         self.check(
-            "the reviewer holds the case again", self.detail()["owner"]["role"] == "reviewer"
+            "the competent authority holds the case",
+            self.detail()["owner"]["role"] == "competent_authority",
         )
 
     def approved(self) -> None:
-        self.reviewer.post(
+        self.authority.post(
             f"/applications/{self.app_id}/decision",
             {"decision": "approve", "reason": "Committee supports with conditions; approved."},
         )

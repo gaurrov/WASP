@@ -216,3 +216,24 @@ def complete_milestones(client, user: User, app_id, recommendation: str = "suppo
             client, user, app_id, view["next_kind"], recommendation=recommendation
         )
         assert done.status_code == 201, done.text
+
+
+def recommend_and_decide(client, reviewer: User, authority: User, app_id, decision: dict):
+    """Scrutiny-only case: the reviewer recommends the outcome, then the authority decides."""
+    res = client.post(
+        f"/api/applications/{app_id}/recommendation",
+        json={
+            "recommendation": decision["decision"],
+            "reason": decision.get("reason") or "Recommending this outcome.",
+        },
+        headers=auth_headers(reviewer),
+    )
+    assert res.status_code == 202, res.text
+    return client.post(
+        f"/api/applications/{app_id}/decision", json=decision, headers=auth_headers(authority)
+    )
+
+
+@pytest.fixture
+def authority(make_user) -> User:
+    return make_user(UserRole.COMPETENT_AUTHORITY)

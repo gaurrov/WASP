@@ -49,7 +49,7 @@ def test_scrutiny_next_action_for_each_role(client, world):
     assert action(client, world["reviewer"], app_id)["kind"] == "act"
     clear_scrutiny(client, world["reviewer"], app_id)
     cleared = action(client, world["reviewer"], app_id)
-    assert cleared["action"].startswith("Send the case to") and cleared["blocking"] == []
+    assert cleared["action"] == "Recommend approval or rejection" and cleared["blocking"] == []
 
 
 def test_clarification_gives_the_institution_a_deadline_in_its_own_words(client, world):
@@ -113,12 +113,12 @@ def test_decision_next_action_and_the_closed_case(client, world):
     app_id = case_at(client, world)
     complete_milestones(client, world["committee"], app_id)
     assert advance(client, world["committee"], app_id).status_code == 202
-    na = action(client, world["reviewer"], app_id)
-    assert na["kind"] == "act" and na["action"] == "Approve or reject the application"
+    na = action(client, world["authority"], app_id)
+    assert na["kind"] == "act" and na["action"] == "Decide: the recommendation is to approve"
     assert "advice" in na["detail"]
     assert action(client, world["committee"], app_id)["kind"] == "wait"
     assert (
-        post(client, world["reviewer"], f"applications/{app_id}/decision", APPROVE).status_code
+        post(client, world["authority"], f"applications/{app_id}/decision", APPROVE).status_code
         == 202
     )
     assert action(client, world["reviewer"], app_id)["action"] == "Decided: approved"
@@ -175,7 +175,7 @@ def test_the_journey_follows_a_case_across_an_evc_route(client, world):
     complete_milestones(client, world["committee"], app_id)
     assert advance(client, world["committee"], app_id).status_code == 202
     assert (
-        post(client, world["reviewer"], f"applications/{app_id}/decision", APPROVE).status_code
+        post(client, world["authority"], f"applications/{app_id}/decision", APPROVE).status_code
         == 202
     )
     j = get(client, world["reviewer"], f"applications/{app_id}/journey")
@@ -391,7 +391,7 @@ def test_an_approved_case_asks_the_institution_to_renew_an_expiring_certificate(
     app_id = case_at(client, world)
     complete_milestones(client, world["committee"], app_id)
     advance(client, world["committee"], app_id)
-    post(client, world["reviewer"], f"applications/{app_id}/decision", APPROVE)
+    post(client, world["authority"], f"applications/{app_id}/decision", APPROVE)
     add_certificate(app_id, in_days(20))
     na = action(client, world["inst"], app_id)
     assert na["kind"] == "act" and na["action"].startswith("Renew your Fire safety NOC before ")

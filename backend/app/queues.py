@@ -18,7 +18,11 @@ from app.models import Application, User, WorkflowEvent
 from app.models.enums import ApplicationStatus, UserRole
 
 COMMITTEE_STAGES = frozenset({ApplicationStatus.EVC_REVIEW, ApplicationStatus.SAC_SHC_REVIEW})
-DECIDED = frozenset({ApplicationStatus.APPROVED, ApplicationStatus.REJECTED})
+DECIDED = frozenset(
+    {ApplicationStatus.APPROVED, ApplicationStatus.REJECTED, ApplicationStatus.CLOSED}
+)
+# Stages the competent authority works on: the final decision and the appeal.
+AUTHORITY_STAGES = frozenset({ApplicationStatus.READY_FOR_DECISION, ApplicationStatus.APPEAL_FILED})
 # A committee officer keeps access to cases they have acted on, after the case moves on.
 HANDLED_EVENTS = (
     "stage_advanced",
@@ -48,6 +52,7 @@ INTERNAL_EVENTS = frozenset(
         "notification_delivery_retried",
         "evc_panel_confirmed",
         "evc_panel_member_dropped",
+        "recommendation_made",
     }
 )
 
@@ -56,6 +61,7 @@ class OwnerRole(StrEnum):
     INSTITUTION = "institution"
     REVIEWER = "reviewer"
     COMMITTEE_OFFICER = "committee_officer"
+    COMPETENT_AUTHORITY = "competent_authority"
     SYSTEM = "system"
     NONE = "none"
 
@@ -66,13 +72,17 @@ STAGE_OWNER: dict[ApplicationStatus, OwnerRole] = {
     ApplicationStatus.SUBMITTED: OwnerRole.SYSTEM,
     ApplicationStatus.PROCESSING: OwnerRole.SYSTEM,
     ApplicationStatus.NEEDS_REVIEW: OwnerRole.REVIEWER,
-    ApplicationStatus.READY_FOR_DECISION: OwnerRole.REVIEWER,
+    ApplicationStatus.READY_FOR_DECISION: OwnerRole.COMPETENT_AUTHORITY,
+    ApplicationStatus.APPEAL_FILED: OwnerRole.COMPETENT_AUTHORITY,
     ApplicationStatus.EVC_REVIEW: OwnerRole.COMMITTEE_OFFICER,
     ApplicationStatus.SAC_SHC_REVIEW: OwnerRole.COMMITTEE_OFFICER,
     ApplicationStatus.APPROVED: OwnerRole.NONE,
     ApplicationStatus.REJECTED: OwnerRole.NONE,
+    ApplicationStatus.CLOSED: OwnerRole.NONE,
 }
-STAFF_OWNERS = frozenset({OwnerRole.REVIEWER, OwnerRole.COMMITTEE_OFFICER})
+STAFF_OWNERS = frozenset(
+    {OwnerRole.REVIEWER, OwnerRole.COMMITTEE_OFFICER, OwnerRole.COMPETENT_AUTHORITY}
+)
 
 
 @dataclass(frozen=True)

@@ -28,6 +28,7 @@ STAGE_PHRASE = {
     ApplicationStatus.EVC_REVIEW: "the expert visit committee stage",
     ApplicationStatus.SAC_SHC_REVIEW: "the hearing committee stage",
     ApplicationStatus.READY_FOR_DECISION: "the decision stage",
+    ApplicationStatus.APPEAL_FILED: "an appeal",
 }
 
 
@@ -244,6 +245,20 @@ def decision_made(db: Session, application: Application, decision: str, reason: 
         link=case_link(application),
         application=application,
         dedupe_key=f"decision:{application.id}:{at}",
+    )
+
+
+def appeal_decided(db: Session, application: Application, outcome: str, reason: str, at: str):
+    overturned = outcome == "overturn"
+    return notify(
+        db,
+        "appeal_decided",
+        institution_users(db, application),
+        title="Your appeal was upheld" if overturned else "Your appeal was not upheld",
+        body=reason,
+        link=case_link(application),
+        application=application,
+        dedupe_key=f"appeal:{application.id}:{at}",
     )
 
 

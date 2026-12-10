@@ -25,6 +25,7 @@ from app.models.enums import (
     WorkflowRoute,
 )
 from app.queues import (
+    AUTHORITY_STAGES,
     COMMITTEE_STAGES,
     DECIDED,
     STAFF_OWNERS,
@@ -269,6 +270,35 @@ def _institution_action(
             [],
             "wait",
         )
+    if status == ApplicationStatus.APPEAL_FILED:
+        hearing = (application.appeal or {}).get("hearing_on")
+        return (
+            "Your appeal is with AICTE",
+            f"The hearing is on {date.fromisoformat(hearing):%d %b %Y}."
+            if hearing
+            else "AICTE will set a hearing date and tell you.",
+            None,
+            [],
+            "wait",
+        )
+    if status == ApplicationStatus.CLOSED:
+        return (
+            "Appeal upheld; the case is closed",
+            "The rejection stands. There is nothing more to do.",
+            None,
+            [],
+            "done",
+        )
+    if status == ApplicationStatus.REJECTED and (application.decision or {}).get("appeal_until"):
+        until = datetime.fromisoformat(application.decision["appeal_until"])
+        if now <= until:
+            return (
+                f"Appeal by {until:%d %b %Y}",
+                "If you disagree with the decision, you can appeal it.",
+                until,
+                [],
+                "act",
+            )
     if status == ApplicationStatus.APPROVED:
         soonest = next(
             (
@@ -343,6 +373,13 @@ def _staff_action(
             )
         if status == ApplicationStatus.NEEDS_REVIEW:
             _, nxt = stage_neighbors(application)
+            if nxt == ApplicationStatus.READY_FOR_DECISION:
+                return (
+                    "Recommend approval or rejection",
+                    "Every open finding has been reviewed.",
+                    sla,
+                    [],
+                )
             phrase = NEXT_STAGE_PHRASE.get(nxt, "the next stage") if nxt else "the next stage"
             return (
                 f"Send the case to {phrase}",
@@ -350,15 +387,15 @@ def _staff_action(
                 sla,
                 [],
             )
-        evc = application.workflow_route != WorkflowRoute.SCRUTINY_ONLY
-        return (
-            "Approve or reject the application",
-            "Read the committee's recommendation first. It is advice, and the decision is yours."
-            if evc
-            else "Every open finding has been reviewed.",
-            sla,
-            [],
-        )
+        rec = application.recommendation
+        if rec:
+            return (
+                f"Decide: the recommendation is to {rec['recommendation']}",
+                "The committee's recommendation is advice. Give reasons if you disagree.",
+                sla,
+                [],
+            )
+        return "Approve or reject the application", "No recommendation was recorded.", sla, []
     if status in COMMITTEE_STAGES:
         template = template_for(status.value)
         rows = stage_milestones(db, application.id, status.value)
@@ -380,6 +417,16 @@ def _staff_action(
         return (
             f"Advance the case to {phrase}",
             "Every milestone is recorded.",
+            sla,
+            [],
+        )
+    if status == ApplicationStatus.APPEAL_FILED:
+        hearing = (application.appeal or {}).get("hearing_on")
+        if hearing is None:
+            return "Schedule the hearing", "Set a date before deciding the appeal.", sla, []
+        return (
+            "Decide the appeal",
+            f"The hearing is on {date.fromisoformat(hearing):%d %b %Y}. Uphold or overturn it.",
             sla,
             [],
         )
@@ -486,7 +533,7 @@ def build_journey(db: Session, application: Application, viewer: User, now: date
     ladder = ROUTE_STAGES.get(application.workflow_route, ROUTE_STAGES[WorkflowRoute.SCRUTINY_ONLY])
     status = application.status
     entered = _entered(db, application)
-    decided = status in DECIDED
+    decided = status in DECIDED or status == ApplicationStatus.APPEAL_FILED
     # Where the case sits on the ladder. Submitted, processing and clarification are all part of
     # scrutiny; a draft hasn't started the ladder.
     if decided:
@@ -528,9 +575,31 @@ def build_journey(db: Session, application: Application, viewer: User, now: date
                 label=STAGE_LABELS[stage.value],
                 state=state,
                 entered_at=entered_at if state != "upcoming" else None,
-                owner_role=OwnerRole.REVIEWER if last or i == 0 else OwnerRole.COMMITTEE_OFFICER,
+                owner_role=(
+                    OwnerRole.COMPETENT_AUTHORITY
+                    if last
+                    else OwnerRole.REVIEWER
+                    if i == 0
+                    else OwnerRole.COMMITTEE_OFFICER
+                ),
                 note=note,
                 milestones=_steps(db, application, stage.value, state, viewer, now),
+            )
+        )
+    if application.appeal:
+        appeal = application.appeal
+        closed_out = appeal.get("outcome") is not None
+        stages.append(
+            StageStep(
+                key="appeal",
+                label="Appeal",
+                state="done" if closed_out else "current",
+                entered_at=datetime.fromisoformat(appeal["filed_at"]),
+                owner_role=OwnerRole.COMPETENT_AUTHORITY,
+                note=None
+                if closed_out or not appeal.get("hearing_on")
+                else f"Hearing on {appeal['hearing_on']}",
+                milestones=[],
             )
         )
     return Journey(
@@ -593,6 +662,8 @@ def pending_tasks(db: Session, user: User, now: datetime) -> PendingTasks:
         query = query.where(Application.institution_id == user.institution_id)
     elif user.role == UserRole.COMMITTEE_OFFICER:
         query = query.where(committee_visibility(user))
+    elif user.role == UserRole.COMPETENT_AUTHORITY:
+        query = query.where(Application.status.in_(AUTHORITY_STAGES))
     else:
         query = query.where(Application.status != ApplicationStatus.DRAFT)
     rows = list(db.execute(query.order_by(Application.created_at)))

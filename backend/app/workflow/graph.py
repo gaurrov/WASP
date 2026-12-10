@@ -1,7 +1,12 @@
 """The case workflow for one application, as a LangGraph state machine.
 
     START → wait_for_extraction ⟲ → evaluate → human_review
-               ↑                                   ├─ decide → finalize → END
+               ↑                                   ├─ recommend → recommend → human_review
+               │                                   ├─ decide (authority) → finalize
+               │                                   │      ├─ approve → END
+               │                                   │      └─ reject → await_appeal
+               │                                   │           → file_appeal → await_appeal_decision
+               │                                   │           → decide_appeal → END
                │                                   ├─ clarification → request_clarification
                │                                   │      → await_institution ⟲ (until resubmitted)
                └── resubmitted / reevaluate ───────┘
@@ -16,7 +21,7 @@ holds what the workflow needs to route and to compute what changed between evalu
 """
 
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any, Literal, TypedDict
 
 from langgraph.graph import END, START, StateGraph
@@ -24,10 +29,17 @@ from langgraph.types import interrupt
 from sqlalchemy import select
 
 from app.audit import record_event
+from app.config import get_settings
 from app.db import SessionLocal
-from app.milestones import ensure_stage_milestones, missing_milestones
+from app.milestones import ensure_stage_milestones, missing_milestones, stage_milestones
 from app.models import Application, Document, Finding
-from app.models.enums import ApplicationStatus, FindingStatus, ProcessingStatus, WorkflowRoute
+from app.models.enums import (
+    ApplicationStatus,
+    FindingStatus,
+    MilestoneStatus,
+    ProcessingStatus,
+    WorkflowRoute,
+)
 from app.notifications import producers
 from app.queues import COMMITTEE_STAGES, clear_stale_assignment
 from app.routing import ROUTE_STAGES
@@ -35,6 +47,12 @@ from app.rules.engine import active_rules, evaluate
 from app.workflow.affected import affected_rule_codes, changed_documents, document_snapshot
 
 CLEAN = {FindingStatus.PASS, FindingStatus.NOT_APPLICABLE}
+# A committee's recommendation milestone, read as the verdict the authority is advised to give.
+COMMITTEE_VERDICT = {
+    "supports": "approve",
+    "supports_with_conditions": "approve",
+    "does_not_support": "reject",
+}
 
 
 def stage_neighbors(
@@ -113,11 +131,17 @@ def evaluate_rules(state: CaseState) -> CaseState:
         ladder = ROUTE_STAGES.get(
             application.workflow_route, ROUTE_STAGES[WorkflowRoute.SCRUTINY_ONLY]
         )
-        # If every scrutiny check passed automatically, move straight to the next stage in the route
-        # (EVC for multi-stage routes, or Ready for Decision for scrutiny-only).
+        # If every scrutiny check passed, move on to the next stage in the route (EVC for
+        # multi-stage routes). Scrutiny-only cases wait here: a reviewer recommends, then the
+        # authority decides.
+        clean = all(s in CLEAN for s in statuses)
         application.status = (
-            ladder[1] if all(s in CLEAN for s in statuses) else ApplicationStatus.NEEDS_REVIEW
+            ladder[1]
+            if clean and ladder[1] != ApplicationStatus.READY_FOR_DECISION
+            else ApplicationStatus.NEEDS_REVIEW
         )
+        if previous_status == ApplicationStatus.READY_FOR_DECISION:
+            application.recommendation = None  # made on evidence that has now changed
         round_no = state.get("round", 0) + 1
         clear_stale_assignment(db, application, None)
         record_event(
@@ -186,35 +210,184 @@ def await_institution(state: CaseState) -> CaseState:
     return {"event": event}
 
 
+def recommend(state: CaseState) -> CaseState:
+    """A reviewer's advice on the case: it moves the case to the authority's decision stage."""
+    event = state["event"]
+    with SessionLocal() as db:
+        application = _application(db, state)
+        previous = application.status
+        actor = uuid.UUID(event["actor_id"])
+        recorded_at = datetime.now(UTC).isoformat()
+        application.status = ApplicationStatus.READY_FOR_DECISION
+        application.recommendation = {
+            "recommendation": event["recommendation"],
+            "reason": event["reason"],
+            "by": event["actor_id"],
+            "at": recorded_at,
+            "source": "reviewer",
+        }
+        clear_stale_assignment(db, application, actor)
+        record_event(
+            db,
+            "recommendation_made",
+            application_id=application.id,
+            actor_id=actor,
+            from_status=previous,
+            to_status=application.status,
+            recommendation=event["recommendation"],
+            reason=event["reason"],
+        )
+        ensure_stage_milestones(db, application, previous, actor)
+        producers.stage_entered(db, application, recorded_at)
+        db.commit()
+    return {}
+
+
 def finalize(state: CaseState) -> CaseState:
     event = state["event"]
     approved = event["decision"] == "approve"
     with SessionLocal() as db:
         application = _application(db, state)
         previous = application.status
+        advice = application.recommendation
+        actor = uuid.UUID(event["actor_id"])
         application.status = ApplicationStatus.APPROVED if approved else ApplicationStatus.REJECTED
-        decided_at = datetime.now(UTC).isoformat()
+        decided_at = datetime.now(UTC)
         application.decision = {
             "decision": event["decision"],
             "reason": event["reason"],
             "decided_by": event["actor_id"],
-            "decided_at": decided_at,
+            "decided_at": decided_at.isoformat(),
         }
-        clear_stale_assignment(db, application, uuid.UUID(event["actor_id"]))
+        if not approved:  # the appeal window; rejections made before it existed have no date
+            window = timedelta(days=get_settings().appeal_window_days)
+            application.decision["appeal_until"] = (decided_at + window).isoformat()
+        clear_stale_assignment(db, application, actor)
         record_event(
             db,
             "application_decided",
             application_id=application.id,
-            actor_id=uuid.UUID(event["actor_id"]),
+            actor_id=actor,
             from_status=previous,
             to_status=application.status,
             decision=event["decision"],
             reason=event["reason"],
+            recommendation=advice["recommendation"] if advice else None,
+            agrees_with_recommendation=bool(advice)
+            and advice["recommendation"] == event["decision"],
         )
-        ensure_stage_milestones(db, application, previous, uuid.UUID(event["actor_id"]))
-        producers.decision_made(db, application, event["decision"], event["reason"], decided_at)
+        ensure_stage_milestones(db, application, previous, actor)
+        producers.decision_made(
+            db, application, event["decision"], event["reason"], decided_at.isoformat()
+        )
         db.commit()
     return {}
+
+
+def await_appeal(state: CaseState) -> CaseState:
+    event = interrupt({"waiting_for": "appeal"})
+    return {"event": event}
+
+
+def file_appeal(state: CaseState) -> CaseState:
+    event = state["event"]
+    with SessionLocal() as db:
+        application = _application(db, state)
+        previous = application.status
+        actor = uuid.UUID(event["actor_id"])
+        filed_at = datetime.now(UTC).isoformat()
+        application.status = ApplicationStatus.APPEAL_FILED
+        application.appeal = {
+            "grounds": event["grounds"],
+            "filed_by": event["actor_id"],
+            "filed_at": filed_at,
+            "hearing_on": None,
+            "outcome": None,
+            "reason": None,
+            "decided_by": None,
+            "decided_at": None,
+        }
+        clear_stale_assignment(db, application, None)
+        record_event(
+            db,
+            "appeal_filed",
+            application_id=application.id,
+            actor_id=actor,
+            from_status=previous,
+            to_status=application.status,
+            grounds=event["grounds"],
+        )
+        producers.stage_entered(db, application, filed_at)
+        db.commit()
+    return {}
+
+
+def await_appeal_decision(state: CaseState) -> CaseState:
+    event = interrupt({"waiting_for": "appeal_decision"})
+    return {"event": event}
+
+
+def decide_appeal(state: CaseState) -> CaseState:
+    """Uphold the rejection (closed) or overturn it (approved). Only the authority gets here."""
+    event = state["event"]
+    overturn = event["outcome"] == "overturn"
+    with SessionLocal() as db:
+        application = _application(db, state)
+        previous = application.status
+        actor = uuid.UUID(event["actor_id"])
+        decided_at = datetime.now(UTC).isoformat()
+        application.status = ApplicationStatus.APPROVED if overturn else ApplicationStatus.CLOSED
+        if overturn:
+            application.decision = {
+                "decision": "approve",
+                "reason": event["reason"],
+                "decided_by": event["actor_id"],
+                "decided_at": decided_at,
+                "on_appeal": True,
+            }
+        application.appeal = application.appeal | {
+            "outcome": event["outcome"],
+            "reason": event["reason"],
+            "decided_by": event["actor_id"],
+            "decided_at": decided_at,
+        }
+        clear_stale_assignment(db, application, actor)
+        record_event(
+            db,
+            "appeal_decided",
+            application_id=application.id,
+            actor_id=actor,
+            from_status=previous,
+            to_status=application.status,
+            outcome=event["outcome"],
+            reason=event["reason"],
+        )
+        producers.appeal_decided(db, application, event["outcome"], event["reason"], decided_at)
+        db.commit()
+    return {}
+
+
+def _committee_recommendation(
+    db, application: Application, stage: ApplicationStatus
+) -> dict[str, Any] | None:
+    """The committee's recommendation milestone for the stage the case just left, as advice."""
+    row = next(
+        (
+            m
+            for m in stage_milestones(db, application.id, stage.value)
+            if m.kind == "recommendation" and m.status == MilestoneStatus.DONE
+        ),
+        None,
+    )
+    if row is None:
+        return None
+    return {
+        "recommendation": COMMITTEE_VERDICT[row.data["value"]],
+        "reason": row.data["rationale"],
+        "by": str(row.completed_by) if row.completed_by else None,
+        "at": row.completed_at.isoformat() if row.completed_at else None,
+        "source": "committee",
+    }
 
 
 def transition_stage(state: CaseState) -> CaseState:
@@ -244,6 +417,10 @@ def transition_stage(state: CaseState) -> CaseState:
         if target is not None:
             previous = application.status
             application.status = target
+            if target == ApplicationStatus.READY_FOR_DECISION:
+                application.recommendation = _committee_recommendation(db, application, previous)
+            elif previous == ApplicationStatus.READY_FOR_DECISION:
+                application.recommendation = None
             clear_stale_assignment(db, application, actor)
             record_event(
                 db,
@@ -277,12 +454,15 @@ def after_review(
     state: CaseState,
 ) -> Literal[
     "finalize",
+    "recommend",
     "request_clarification",
     "wait_for_extraction",
     "transition_stage",
     "human_review",
 ]:
     match state["event"].get("type"):
+        case "recommend":
+            return "recommend"
         case "decide":
             return "finalize"
         case "request_clarification":
@@ -301,22 +481,51 @@ def after_institution(state: CaseState) -> Literal["wait_for_extraction", "await
     return "wait_for_extraction" if resubmitted else "await_institution"
 
 
+def after_finalize(state: CaseState) -> Literal["await_appeal", "__end__"]:
+    return "await_appeal" if state["event"]["decision"] == "reject" else END
+
+
+def after_appeal(state: CaseState) -> Literal["file_appeal", "await_appeal"]:
+    # Uploads and stray events while the appeal is open leave the decision alone.
+    return "file_appeal" if state["event"].get("type") == "appeal_filed" else "await_appeal"
+
+
+def after_appeal_decision(
+    state: CaseState,
+) -> Literal["decide_appeal", "await_appeal_decision"]:
+    return (
+        "decide_appeal"
+        if state["event"].get("type") == "decide_appeal"
+        else "await_appeal_decision"
+    )
+
+
 def build() -> StateGraph:
     g = StateGraph(CaseState)
     g.add_node("wait_for_extraction", wait_for_extraction)
     g.add_node("evaluate", evaluate_rules)
     g.add_node("human_review", human_review)
+    g.add_node("recommend", recommend)
     g.add_node("transition_stage", transition_stage)
     g.add_node("request_clarification", request_clarification)
     g.add_node("await_institution", await_institution)
     g.add_node("finalize", finalize)
+    g.add_node("await_appeal", await_appeal)
+    g.add_node("file_appeal", file_appeal)
+    g.add_node("await_appeal_decision", await_appeal_decision)
+    g.add_node("decide_appeal", decide_appeal)
 
     g.add_edge(START, "wait_for_extraction")
     g.add_conditional_edges("wait_for_extraction", after_extraction)
     g.add_edge("evaluate", "human_review")
     g.add_conditional_edges("human_review", after_review)
+    g.add_edge("recommend", "human_review")
     g.add_edge("transition_stage", "human_review")
     g.add_edge("request_clarification", "await_institution")
     g.add_conditional_edges("await_institution", after_institution)
-    g.add_edge("finalize", END)
+    g.add_conditional_edges("finalize", after_finalize, {"await_appeal": "await_appeal", END: END})
+    g.add_conditional_edges("await_appeal", after_appeal)
+    g.add_edge("file_appeal", "await_appeal_decision")
+    g.add_conditional_edges("await_appeal_decision", after_appeal_decision)
+    g.add_edge("decide_appeal", END)
     return g

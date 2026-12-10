@@ -32,6 +32,8 @@ STATUS_STAGE = {
     ApplicationStatus.READY_FOR_DECISION: 3,
     ApplicationStatus.APPROVED: 4,
     ApplicationStatus.REJECTED: 4,
+    ApplicationStatus.APPEAL_FILED: 3,
+    ApplicationStatus.CLOSED: 4,
 }
 TYPE_CODES = {
     "extension_of_approval": "EoA",

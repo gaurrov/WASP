@@ -35,6 +35,8 @@ const STATUSES = [
   ["ready_for_decision", "Ready for decision"],
   ["approved", "Approved"],
   ["rejected", "Rejected"],
+  ["appeal_filed", "Appeal filed"],
+  ["closed", "Closed"],
 ];
 const ROUTES = [
   ["scrutiny_only", "Scrutiny only"],

@@ -47,7 +47,7 @@ Open three browser windows (each origin keeps its own login):
 | Admin | private/incognito window, http://localhost:5173 | admin@wasp.dev |
 
 Password for all: `wasp1234`. Two more accounts exist for the queue demo below:
-`reviewer2@wasp.dev` (a second reviewer to assign cases to) and `committee@wasp.dev` (a committee
+`reviewer2@wasp.dev` (a second reviewer to assign cases to), `authority@wasp.dev` (the competent authority, who decides), and `committee@wasp.dev` (a committee
 officer, who only ever sees cases at an EVC or SAC/SHC stage). Have `data/synthetic/abc_institute/` open in the file picker.
 
 ## 3. Run sheet (~7 min)
@@ -62,7 +62,8 @@ officer, who only ever sees cases at an EVC or SAC/SHC stage). Have `data/synthe
 | 6 | 3:10 | Reviewer | **Request clarification…** → type a short message → send. | "The case is now paused, waiting for the institution, and the clock starts on their response." |
 | 7 | 3:30 | Institution | Refresh. Banner + alert badge. **Replace** `certificate_02.pdf` with `certificate_02_corrected.pdf`; **Upload** `building_certificate.pdf` → **Resubmit**. | "They fix exactly what was asked." |
 | 8 | 4:15 | Reviewer | Refresh. Point at **"Round 2: re-checked 3 of 7 rules"**. | "Only the rules those two documents can affect re-ran. The other four results are carried over, untouched. That's what makes continuous checking cheap at scale." |
-| 9 | 4:45 | Reviewer | Override the remaining findings with one-line reasons → **Approve…** (decision panel) → reason → **Approve application**. | "Approval is impossible until every open finding has a human decision with a reason. AI extracts and checks; people decide." |
+| 9 | 4:45 | Reviewer | Override the remaining findings with one-line reasons → **Recommend approval** → note. | "Approval is impossible until every open finding has a human decision with a reason. AI extracts and checks; people recommend and decide." |
+| 9b | 5:00 | Authority | **Decide**: follow the recommendation (no reason needed; it is copied) → **Approve application**. | "The reviewer recommends; a competent authority decides. Departing from the advice needs a written reason." |
 | 10 | 5:25 | Institution | **Alerts** badge → "Fire safety NOC expires in 30 days". | "Approval isn't the end. WASP keeps watching." |
 | 11 | 5:45 | Admin | **Alerts** → *Check as of* a date 40 days ahead → **Run monitoring now**. | "Fast-forward 40 days: the NOC has expired, the alert is critical and escalated." |
 | 12 | 6:10 | Institution | Alert → **Upload renewal** → `fire_noc_renewed.pdf`. Show it moved to *Resolved*. | "A renewed certificate closes the alert by itself. Nobody ticks a box; the data proves it." |
@@ -131,7 +132,7 @@ as done before the day it was booked for; if you book a later day, use **Resched
 |---|---|---|
 | Institution | Open the case. | "Nobody chose the route: the intake of 300 triggered the expert visit rule, marked provisional. The institution is told the date." |
 | Committee officer | **Visit completed**, upload a PDF report, **Recommendation**, then **Advance**. | "Four milestones, each in the audit trail. The recommendation is advice only." |
-| Reviewer | Open the case, **EVC recommendation (advisory)**, approve. | "The decision is still a reviewer's." |
+| Competent authority | Open the case, read the **EVC recommendation (advisory)**, approve. | "The decision is still a person's: the authority's, not the committee's or the reviewer's." |
 | Institution | **Notifications**: "Your application was approved". | "Told, and the email is in the dev mailbox." |
 | Logged out | `/verify`, search *ABC*. | "And the public can see the approval." |
 
@@ -196,7 +197,7 @@ haven't load-tested at national scale; the architecture separates the parts that
 **Where does data go?** Nowhere: everything runs on-premises, including OCR and the embedding
 model. This demo runs with the internet blocked.
 
-**What did you not build?** Email/SMS delivery of alerts, a separate approver role, integration
+**What did you not build?** Email/SMS delivery of alerts, appeal notifications for the hearing date, integration
 with the AICTE portal, and evaluation on real documents.
 
 **Can the audit trail be trusted?** It is a hash chain per case: editing or deleting an event inside a

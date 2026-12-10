@@ -11,7 +11,7 @@ import { canReview, type User } from "../api";
 import { useAuth } from "../auth";
 import { Button, ErrorText, inputClass, ownerLabel } from "./ui";
 
-const STAFF_OWNERS = ["reviewer", "committee_officer"];
+const STAFF_OWNERS = ["reviewer", "committee_officer", "competent_authority"];
 
 /** Assignment is ownership. When someone else holds the case, the server refuses stage-owner
  * actions from everyone but them and administrators; this is the matching explanation. */
