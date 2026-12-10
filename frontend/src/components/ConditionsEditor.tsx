@@ -111,7 +111,7 @@ export function ConditionsEditor({
               className={textareaClass}
             />
           </Field>
-          <div className="grid gap-3 sm:grid-cols-2">
+          <div className="grid gap-3">
             <Field label="Category">
               <select value={c.category} onChange={(e) => update(i, { category: e.target.value as ConditionPayload["category"] })} className={inputClass}>
                 {CATEGORIES.map(([v, label]) => (

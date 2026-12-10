@@ -56,9 +56,9 @@ or the case the user holds. A dash means 403, or 404 where the case is not visib
 | Re-run extraction, re-evaluate | `/api/documents/{id}/reprocess`, `…/evaluate` | – | Y | – | – | Y |
 | Pay a fee (mock) | `…/fees/pay` | own | – | – | – | – |
 | Post fee ledger entries | `…/fees/entries` | – | – | – | – | Y |
-| Staff CSV exports and summaries | `/api/reports/*` (except the audit log and the undertakings CSV) | – | Y | Y | – | Y |
+| Staff CSV exports and summaries | `/api/reports/*` (except the audit log and the undertakings CSV) | – | Y | Y | Y | Y |
 | Undertakings CSV | `/api/reports/undertakings.csv` | – | Y | – | Y | Y |
-| Audit verify and evidence pack | `/api/reports/audit/verify`, `…/evidence-pack.zip` | – | Y | Y | – | Y |
+| Audit verify and evidence pack | `/api/reports/audit/verify`, `…/evidence-pack.zip` | – | Y | Y | Y | Y |
 | Full audit log | `/api/reports/audit-log` | – | – | – | – | Y |
 | Read rules; search and list handbooks | `/api/rules`, `/api/regulatory/*` (GET) | – | Y | – | – | Y |
 | Propose, approve, reject or verify a rule; upload or re-ingest a handbook | `/api/rules/*` (POST), `/api/regulatory/sources` (POST) | – | – | – | – | Y, approver differs from proposer |
@@ -77,8 +77,8 @@ Points that are easy to get wrong:
   decision.
 - **Maker-checker applies to rules.** The proposer of a rule change is refused approval with 403.
   Cases keep the rule version they were pinned to.
-- **The competent authority has no audit access.** It cannot call the audit verify endpoint or the
-  evidence pack. Whether it should is an open question (see Known limitations).
+- **The competent authority can read reports and check the audit trail.** It can verify a case's
+  chain and download its evidence pack; only an admin can verify the whole log.
 - **Assignment is ownership.** Only the holder, or an admin, can act on a claimed case. Anyone else
   gets a 409 that names the holder.
 
@@ -174,8 +174,6 @@ Points that are easy to get wrong:
 - **Default JWT secret.** The application starts with the development secret if none is set.
 - **No published chain head.** The audit chain can detect an edit, but not the removal of the newest
   events, unless a head hash is published outside the system. Nothing publishes it yet.
-- **The competent authority cannot verify the audit trail** or download the evidence pack, although
-  it decides the case. Whether it should have that access is open.
 - **Dev-only endpoints exist in the same API.** They are refused outside `WASP_ENV=dev`, but they
   are present in the code and the OpenAPI schema.
 - **No malware scanning** of uploaded files, and no virus check on download.

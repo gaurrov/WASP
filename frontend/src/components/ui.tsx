@@ -302,7 +302,7 @@ const OWNER_LABELS: Record<Owner["role"], string> = {
   committee_officer: "Committee officer",
   competent_authority: "Competent authority",
   system: "WASP is checking",
-  none: "Closed",
+  none: "No one",
 };
 
 export const ownerLabel = (role: Owner["role"]) => OWNER_LABELS[role];
@@ -520,3 +520,10 @@ export function CaseJourney({ journey }: { journey: Journey }) {
     </ol>
   );
 }
+
+/** "south_central" reads as "South-Central", the office names on the overview heatmap. */
+export const regionName = (code: string) =>
+  code
+    .split("_")
+    .map((w) => (w ? w[0].toUpperCase() + w.slice(1) : w))
+    .join("-");

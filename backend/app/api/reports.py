@@ -49,7 +49,15 @@ from app.regions import RegionParam
 router = APIRouter(prefix="/reports", tags=["reports"])
 DB = Annotated[Session, Depends(get_db)]
 Staff = Annotated[
-    User, Depends(require_roles(UserRole.REVIEWER, UserRole.COMMITTEE_OFFICER, UserRole.ADMIN))
+    User,
+    Depends(
+        require_roles(
+            UserRole.REVIEWER,
+            UserRole.COMMITTEE_OFFICER,
+            UserRole.COMPETENT_AUTHORITY,
+            UserRole.ADMIN,
+        )
+    ),
 ]
 Admin = Annotated[User, Depends(require_roles(UserRole.ADMIN))]
 CaseReviewer = Annotated[

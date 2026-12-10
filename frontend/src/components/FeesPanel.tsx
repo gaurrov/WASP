@@ -108,8 +108,8 @@ export default function FeesPanel({ app }: { app: ApplicationDetail }) {
   return (
     <Panel title="Fees and deposit (illustrative)" className="mb-8">
       <div className="space-y-4 px-5 py-4">
-        <Notice tone="info" title="Illustrative amounts, not AICTE's fee schedule">
-          {ledger.disclaimer} {ledger.norm_note}
+        <Notice tone="info" title={ILLUSTRATIVE}>
+          {noticeText(ledger.disclaimer, ledger.norm_note)}
         </Notice>
 
         <div className="flex flex-wrap items-center gap-3">
@@ -191,4 +191,16 @@ export default function FeesPanel({ app }: { app: ApplicationDetail }) {
       </div>
     </Panel>
   );
+}
+
+const ILLUSTRATIVE = "Illustrative amounts, not AICTE's fee schedule";
+
+/** The disclaimer and schedule note both open with the headline; say each sentence once. */
+function noticeText(...parts: (string | null)[]): string {
+  const seen = new Set([`${ILLUSTRATIVE}.`]);
+  return parts
+    .flatMap((p) => (p ?? "").split(/(?<=\.)\s+/))
+    .map((t) => t.trim())
+    .filter((t) => t && !seen.has(t) && seen.add(t))
+    .join(" ");
 }

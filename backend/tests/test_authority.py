@@ -16,7 +16,6 @@ from tests.test_workflow import case, get, post  # noqa: F401  (the fixture)
 
 REJECT = {"decision": "reject", "reason": "Faculty strength is below the norm."}
 REC_REJECT = {"recommendation": "reject", "reason": "Faculty strength is below the norm."}
-AGREED_REASON = "Decided by the competent authority in line with the recommendation."
 GROUNDS = "The faculty list was corrected after the visit and is attached."
 
 
@@ -58,17 +57,22 @@ def test_a_decision_that_departs_from_the_recommendation_needs_reasons(
     approve = {"decision": "approve", "reason": ""}
     assert post(client, authority, f"applications/{app_id}/decision", approve).status_code == 422
 
-    # Agreeing without a reason is fine, but the advice stays internal: the institution sees a
-    # fixed sentence in the decision and in the notification, never the recommendation's text.
+    # A rejection always carries the authority's own grounds, even when it follows the advice:
+    # the institution needs them to comply or appeal. The internal advice is never shown.
     res = post(client, authority, f"applications/{app_id}/decision", {"decision": "reject"})
+    assert res.status_code == 422
+    own = "The faculty list does not cover the declared intake."
+    res = post(
+        client, authority, f"applications/{app_id}/decision", {"decision": "reject", "reason": own}
+    )
     assert res.status_code == 202
     decision = get(client, institution, f"applications/{app_id}/workflow")["decision"]
-    assert decision["reason"] == AGREED_REASON
+    assert decision["reason"] == own
     assert REC_REJECT["reason"] not in decision["reason"]
     (n,) = [
         x for x in get(client, institution, "notifications") if x["kind"] == "application_decided"
     ]
-    assert n["body"] == AGREED_REASON and REC_REJECT["reason"] not in n["body"]
+    assert own in n["body"] and REC_REJECT["reason"] not in n["body"]
 
 
 def test_appeal_access(client, case, authority, make_user):  # noqa: F811

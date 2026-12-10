@@ -170,9 +170,13 @@ export default function ReportsPage() {
           body="Widen the state or the dates. Drafts are never reported."
         />
       )}
-      {summary.data && summary.data.applications > 0 && <SummaryView data={summary.data} />}
-      {summary.data && summary.data.applications > 0 && <LeaseRiskPanel filters={active} />}
-      {summary.data && summary.data.applications > 0 && <FeeReconciliationPanel filters={active} />}
+      {summary.data && summary.data.applications > 0 && (
+        <div className="mb-8 space-y-8">
+          <SummaryView data={summary.data} />
+          <LeaseRiskPanel filters={active} />
+          <FeeReconciliationPanel filters={active} />
+        </div>
+      )}
       {user?.role === "admin" && <AuditLog />}
     </Layout>
   );
@@ -242,7 +246,7 @@ function SummaryView({ data }: { data: NonNullable<ReturnType<typeof useQuery<Aw
                 <tr key={s.stage}>
                   <td className="px-5 py-2.5">{s.label}</td>
                   <td className="px-5 py-2.5 text-right">{s.cases}</td>
-                  <td className="px-5 py-2.5 text-right font-bold">
+                  <td className="px-5 py-2.5 text-right font-bold whitespace-nowrap">
                     {formatDuration(s.average_days)}
                   </td>
                 </tr>
@@ -339,13 +343,13 @@ function LeaseRiskPanel({ filters }: { filters: ReportFilters }) {
   if (!lease.data) return null;
   if (lease.data.length === 0) {
     return (
-      <Panel title="Land lease risk" className="mb-8">
+      <Panel title="Land lease risk">
         <p className="px-5 py-4 text-muted">No case on leased land.</p>
       </Panel>
     );
   }
   return (
-    <Panel title="Land lease risk, nearest the cliff first" className="mb-8">
+    <Panel title="Land lease risk, nearest the cliff first">
       <p className="px-5 pt-3 text-sm text-muted">
         Provisional: the course lengths are a working table, not yet verified against the handbook.
       </p>
@@ -380,7 +384,7 @@ function FeeReconciliationPanel({ filters }: { filters: ReportFilters }) {
   });
   if (!mismatches.data) return null;
   return (
-    <Panel title="Fee ledger reconciliation" className="mb-8">
+    <Panel title="Fee ledger reconciliation">
       <p className="px-5 pt-3 text-sm text-muted">
         {mismatches.data.disclaimer} A line that does not match its audit event is listed here.
       </p>

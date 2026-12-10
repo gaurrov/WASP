@@ -12,7 +12,8 @@ function shade(pending: number, max: number) {
   return SHADES[Math.min(3, Math.ceil((pending / max) * 3))];
 }
 
-const oldest = (days: number | null) => (days === null ? "none" : `${days} days`);
+const oldest = (days: number | null) =>
+  days === null ? "none" : days < 1 ? "under a day" : days === 1 ? "1 day" : `${days} days`;
 
 export default function RegionHeatmap({ analytics }: { analytics: Analytics }) {
   const [selected, setSelected] = useState<string | null>(null);
@@ -36,9 +37,9 @@ export default function RegionHeatmap({ analytics }: { analytics: Analytics }) {
             <span className="block text-sm font-semibold text-ink">{r.name}</span>
             {r.office && <span className="block text-xs text-ink">{r.office} office</span>}
             <span className="mt-2 block text-sm text-ink">{r.pending} pending</span>
-            <span className="block text-xs text-ink">
-              {r.pending === 0 ? "none pending" : `oldest ${oldest(r.oldest_pending_days)}`}
-            </span>
+            {r.pending > 0 && (
+              <span className="block text-xs text-ink">oldest {oldest(r.oldest_pending_days)}</span>
+            )}
           </button>
         ))}
       </div>

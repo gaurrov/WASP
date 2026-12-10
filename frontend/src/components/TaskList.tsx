@@ -98,7 +98,7 @@ export default function TaskList() {
   } else {
     const todo: TaskGroup = {
       key: "later",
-      label: "What you need to do",
+      label: "Your turn",
       items: ["overdue", "due_this_week", "later"].flatMap((k) => group(k as TaskGroup["key"]).items),
     };
     body = (

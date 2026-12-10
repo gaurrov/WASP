@@ -26,7 +26,7 @@ import { RECOMMENDATION_LABELS, STAGE_TITLES, type Recommendation } from "../mil
 import { holderBlock } from "./CaseHolder";
 import { ConditionsEditor, blankCondition, conditionsValid, toPayload, type ConditionDraft } from "./ConditionsEditor";
 import { RecommendationNote, useMilestones } from "./MilestonePanel";
-import { Button, Notice, Panel, Pill, formatDate, formatDateTime, inputClass, isStatus, ownerLabel, statusLabel, textareaClass } from "./ui";
+import { Button, Notice, Panel, Pill, formatDate, formatDateTime, formatINR, inputClass, isStatus, ownerLabel, statusLabel, textareaClass } from "./ui";
 
 const OPEN = ["fail", "needs_review", "unable_to_determine"];
 
@@ -83,7 +83,7 @@ export function CaseNotice({ app, workflow }: { app: ApplicationDetail; workflow
   if (workflow?.decision) {
     const approved = workflow.decision.decision === "approve";
     return (
-      <Notice tone={approved ? "pass" : "fail"} title={`${approved ? "Approved" : "Rejected"}: reviewer's reason`}>
+      <Notice tone={approved ? "pass" : "fail"} title={`${approved ? "Approved" : "Rejected"}: the decision's reason`}>
         <p className="whitespace-pre-line">{workflow.decision.reason}</p>
         {approved && <ApprovalOrder app={app} esign={workflow.decision.esign} />}
       </Notice>
@@ -354,7 +354,8 @@ function AuthorityActions({ app, workflow }: { app: ApplicationDetail; workflow:
   const canDecide = user?.role === "competent_authority";
   // Following the advice needs no reason; departing from it, or reverting, does.
   const decisionMode = mode === "conditions" ? "approve" : mode;
-  const needsReason = mode === "revert" || advice?.recommendation !== decisionMode;
+  // A rejection always needs grounds the institution can act on; so does departing from advice.
+  const needsReason = mode === "revert" || mode === "reject" || advice?.recommendation !== decisionMode;
   const heldBy = holderBlock(app, user);
   const committeeWithConditions = advice?.value === "supports_with_conditions";
 
@@ -438,9 +439,11 @@ function AuthorityActions({ app, workflow }: { app: ApplicationDetail; workflow:
               <span className="text-sm font-bold">
                 {mode === "revert"
                   ? "Mandatory reason for reverting"
-                  : needsReason
+                  : mode === "reject"
+                    ? "Reason for rejecting (the institution reads this and can appeal against it)"
+                    : needsReason
                     ? "Reason (you differ from the recommendation)"
-                    : "Reason (optional: the recommendation's reason is kept)"}
+                    : "Reason (optional when you agree; the institution then sees a standard sentence)"}
               </span>
               <textarea
                 required={needsReason}
@@ -620,6 +623,14 @@ function milestoneSummary(e: WorkflowEvent): string {
   return label;
 }
 
+const ADAPTER_NAMES: Record<string, string> = {
+  nsws: "NSWS",
+  digilocker: "DigiLocker",
+  esign: "eSign",
+  sandes: "Sandes",
+  payments: "Payments",
+};
+
 const EVENT_LABELS: Record<string, (e: WorkflowEvent) => string> = {
   application_created: () => "Draft created",
   application_submitted: () => "Submitted for review",
@@ -649,6 +660,25 @@ const EVENT_LABELS: Record<string, (e: WorkflowEvent) => string> = {
   milestone_rescheduled: (e) =>
     `Rescheduled ${String(e.payload.label ?? "").toLowerCase()} from ${dateText((e.payload.previous as { date?: string })?.date)} to ${dateText((e.payload.recorded as { date?: string })?.date)}`,
   milestone_report_replaced: () => "Replaced the visit report",
+  recommendation_made: (e) =>
+    `Recommended ${e.payload.recommendation === "approve" ? "approval" : "rejection"}: “${e.payload.reason}”`,
+  appeal_hearing_scheduled: (e) => `Appeal hearing set for ${dateText(String(e.payload.hearing_on))}`,
+  appeal_decided: (e) =>
+    `Appeal ${e.payload.outcome === "overturn" ? "allowed; the case is approved" : "dismissed; the case is closed"}: “${e.payload.reason}”`,
+  evc_panel_confirmed: (e) => {
+    const n = ((e.payload.expert_ids as string[]) ?? []).length;
+    return `Expert panel of ${n} confirmed; visit on ${dateText(String(e.payload.visit_date))}`;
+  },
+  evc_panel_member_dropped: (e) => `A panel member was marked unavailable: “${e.payload.reason}”`,
+  undertaking_created: (e) => `Condition of approval set: “${e.payload.text}”`,
+  undertaking_evidence_submitted: () => "Evidence submitted for a condition of approval",
+  undertaking_reviewed: (e) =>
+    `Condition evidence ${e.payload.outcome === "accept" ? "accepted" : e.payload.outcome === "waive" ? "waived" : "sent back"}${e.payload.note ? `: “${e.payload.note}”` : ""}`,
+  fee_entry_recorded: (e) =>
+    `Fee ledger: ${humanize(String(e.payload.kind)).toLowerCase()} of ${formatINR(Number(e.payload.amount_paise))}`,
+  evidence_pack_exported: () => "Evidence pack downloaded",
+  integration_call: (e) =>
+    `${ADAPTER_NAMES[String(e.payload.adapter)] ?? humanize(String(e.payload.adapter))} (${e.payload.mode}) ${String(e.payload.op).replace(/_/g, " ")}: ${e.payload.outcome}`,
   alert_raised: (e) => `Alert raised: ${e.payload.title}`,
   alert_overdue: (e) => `Alert overdue: ${e.payload.title}`,
   alert_escalated: (e) => `Alert escalated: ${e.payload.title}`,
@@ -665,7 +695,7 @@ const EVENT_LABELS: Record<string, (e: WorkflowEvent) => string> = {
   route_overridden: (e) =>
     `Route changed from ${ROUTE_LABELS[e.payload.previous_route as WorkflowRoute] ?? String(e.payload.previous_route)} to ${ROUTE_LABELS[e.payload.route as WorkflowRoute] ?? String(e.payload.route)}${e.payload.reason ? `: “${e.payload.reason}”` : ""}`,
   notification_created: (e) => {
-    const n = (e.payload.recipient_ids as string[] | undefined)?.length ?? 0;
+    const n = (e.payload.recipient_ids as string[] | undefined)?.length ?? Number(e.payload.recipient_count ?? 0);
     return `Told ${n} ${n === 1 ? "person" : "people"}: ${e.payload.title}`;
   },
   notification_skipped: (e) => `No one to tell: ${e.payload.title}`,
