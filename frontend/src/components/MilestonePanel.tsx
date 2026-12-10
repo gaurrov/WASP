@@ -55,7 +55,7 @@ export function VisitNotice({ app }: { app: ApplicationDetail }) {
   );
 }
 
-/** What the committee recommended. Always labelled advisory: only a reviewer decides. */
+/** What the committee recommended. Always labelled advisory: only the competent authority decides. */
 export function RecommendationNote({ milestones }: { milestones?: Milestones }) {
   const rec = milestones?.items
     .filter((i) => i.kind === "recommendation" && i.status === "done")
@@ -126,7 +126,7 @@ export default function MilestonePanel({ app, workflow }: { app: ApplicationDeta
         <>
           <p className="border-b px-5 py-3 text-sm text-muted">
             Record these in order. The stage can't be advanced until all of them are done. The
-            recommendation is advice for the reviewer; it never decides the case.
+            recommendation is advice for the competent authority; it never decides the case.
           </p>
           {blocked && (
             <div className="border-b px-5 py-3 text-sm text-review">{blocked}</div>

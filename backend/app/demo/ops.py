@@ -378,7 +378,7 @@ def metrics(runs: int = 3) -> str:
         f"| Overrides + approval | {ms('approved')} |",
         f"| Time-travel scan + renewal → alert auto-resolved | {ms('renewed')} |",
         "",
-        "Re-validation after resubmission re-checked **3 of 7** rules; the other 4 findings were "
+        "Re-validation after resubmission re-checked **3 of 8** rules; the other 5 findings were "
         "carried over unchanged.",
         "",
         "Not measured: time saved versus manual scrutiny (needs a pilot with real reviewers).",
