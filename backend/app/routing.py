@@ -63,10 +63,12 @@ IN_SCRUTINY = {
 class Condition:
     field: str
     op: str
-    value: float
+    value: float | bool
 
     def holds(self, declared: dict[str, Any]) -> bool:
         actual = declared.get(self.field)
+        if isinstance(self.value, bool):  # booleans only compare with eq, and never equal 1 or 0
+            return self.op == "eq" and actual is self.value
         if isinstance(actual, bool) or not isinstance(actual, int | float):
             return False  # a missing value never satisfies a condition
         return OPS[self.op](actual, self.value)
@@ -139,6 +141,8 @@ def _parse(spec: dict[str, Any]) -> RoutingRule:
     for c in conditions:
         if c.op not in OPS:
             raise ValueError(f"{where}: unknown operator {c.op}")
+        if isinstance(c.value, bool) and c.op != "eq":
+            raise ValueError(f"{where}: a boolean condition only supports eq")
     return RoutingRule(
         code=spec["code"],
         version=int(spec["version"]),

@@ -96,6 +96,7 @@ AUDIT_COLUMNS = [
 class Filters:
     status: str | None = None
     route: str | None = None
+    application_type: str | None = None
     state: str | None = None
     region: str | None = None
     date_from: date | None = None
@@ -106,6 +107,7 @@ class Filters:
         values = {
             "status": self.status,
             "route": self.route,
+            "application_type": self.application_type,
             "state": self.state,
             "region": self.region,
             "date_from": self.date_from.isoformat() if self.date_from else None,
@@ -165,6 +167,8 @@ def case_query(user: User, filters: Filters) -> Select:
         query = query.where(Application.status == ApplicationStatus(filters.status))
     if filters.route:
         query = query.where(Application.workflow_route == WorkflowRoute(filters.route))
+    if filters.application_type:
+        query = query.where(Application.application_type == filters.application_type)
     if filters.region:
         query = query.where(in_region(filters.region))
     if filters.state:
@@ -211,6 +215,8 @@ def alert_rows(db: Session, visible_alerts: Select, filters: Filters) -> list[li
     """`visible_alerts` is the alerts module's own scoped query (alert, institution,
     application), so who may see which alert stays defined in one place."""
     query = visible_alerts.where(Application.status != ApplicationStatus.DRAFT)
+    if filters.application_type:
+        query = query.where(Application.application_type == filters.application_type)
     if filters.region:
         query = query.where(in_region(filters.region))
     if filters.state:

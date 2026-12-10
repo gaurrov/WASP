@@ -78,7 +78,7 @@ Run `docker compose exec backend python -m app.demo spread` if the heatmap is em
 
 | Window | Do | Say |
 |---|---|---|
-| Institution | **New application**. Switch the type between *Extension of approval*, *Increase in intake* and *New programme* and watch **Where this will go**. | "The applicant doesn't choose the route. Rules decide it from the type and the intake, and the panel says which rule and why. It's marked provisional: nobody has checked that mapping against the handbook yet." |
+| Institution | **New application**. Switch the type (eight provisional types). For *Increase in intake*, tick *accredited* and watch the route drop from expert visit to scrutiny only in **Where this will go**. | "The applicant doesn't choose the route. Rules decide it from the type and the intake, and the panel says which rule and why. It's marked provisional: nobody has checked that mapping against the handbook yet." |
 | Admin | Open a case in scrutiny → **Approval route** → **Change route** with a reason. | "An administrator can override it, with a reason, until the case leaves scrutiny. It's in the audit trail." |
 | Reviewer | **Work queue**: Unassigned, then **Assign** a case to *AICTE reviewer, second*. | "Each stage belongs to a role. Scrutiny is the reviewer's, EVC is the committee's. A case is claimed or assigned, and the assignment clears itself when the case moves to a stage someone else owns." |
 | Committee officer | Sign in as `committee@wasp.dev` (use a case on the *Scrutiny and EVC* route, advanced to EVC). | "Same data, different queue. The committee officer sees only committee stages, can read the findings but can't review, clarify or decide." |

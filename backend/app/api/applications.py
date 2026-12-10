@@ -7,7 +7,7 @@ from typing import Annotated
 
 import pymupdf
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
@@ -76,7 +76,9 @@ class ChecklistItemOut(BaseModel):
 class ApplicationTypeOut(BaseModel):
     code: str
     label: str
+    description: str
     checklist: list[ChecklistItemOut]
+    declares: list[str]
 
 
 class DeclaredValues(BaseModel):
@@ -85,6 +87,7 @@ class DeclaredValues(BaseModel):
     programme: str = Field(min_length=1, max_length=255)
     sanctioned_intake: int = Field(ge=0, le=10_000)
     faculty_count: int = Field(ge=0, le=10_000)
+    accredited: bool | None = None  # only for types that declare it; see ApplicationType.declares
 
 
 class ApplicationCreate(BaseModel):
@@ -108,6 +111,15 @@ class ApplicationCreate(BaseModel):
         if not m or (int(m[1]) + 1) % 100 != int(m[2]):
             raise ValueError("Academic year must look like 2026-27")
         return v
+
+    @model_validator(mode="after")
+    def accredited_only_where_declared(self):
+        # Only types that declare it may carry it; elsewhere it would show but never route.
+        if self.declared.accredited is not None and (
+            "accredited" not in APPLICATION_TYPES[self.application_type].declares
+        ):
+            raise ValueError("This application type doesn't take an accreditation declaration")
+        return self
 
 
 class DocumentOut(BaseModel):
@@ -390,7 +402,9 @@ def list_application_types(_: CurrentUser) -> list[ApplicationTypeOut]:
         ApplicationTypeOut(
             code=t.code,
             label=t.label,
+            description=t.description,
             checklist=[ChecklistItemOut(**vars(i)) for i in t.checklist],
+            declares=list(t.declares),
         )
         for t in APPLICATION_TYPES.values()
     ]
@@ -399,7 +413,7 @@ def list_application_types(_: CurrentUser) -> list[ApplicationTypeOut]:
 @router.post("/applications", response_model=ApplicationDetail, status_code=201)
 def create_application(body: ApplicationCreate, user: InstitutionUser, db: DB) -> ApplicationDetail:
     institution = db.get(Institution, user.institution_id)
-    declared = body.declared.model_dump()
+    declared = body.declared.model_dump(exclude_none=True)
     decision = derive_route(body.application_type, declared, institution.state)
     application = Application(
         institution_id=user.institution_id,

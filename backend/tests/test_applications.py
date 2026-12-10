@@ -1,7 +1,14 @@
+import uuid
+
 import pymupdf
 import pytest
 
-from app.models.enums import UserRole
+from app.checklists import APPLICATION_TYPES
+from app.db import SessionLocal
+from app.models import Application
+from app.models.enums import DocumentType, UserRole
+from app.public import TYPE_CODES
+from app.rules.engine import active_rules
 from tests.conftest import auth_headers
 
 NEW_APP = {
@@ -59,6 +66,15 @@ def test_create_application_starts_as_draft_with_full_checklist(application):
         {"academic_year": "26-27"},
         {"application_type": "nope"},
         {"declared": {"programme": "", "sanctioned_intake": 1, "faculty_count": 1}},
+        # Only types that declare accreditation may carry it.
+        {
+            "declared": {
+                "programme": "B.E.",
+                "sanctioned_intake": 1,
+                "faculty_count": 1,
+                "accredited": True,
+            }
+        },
     ],
 )
 def test_create_application_validates_input(client, institution_user, patch):
@@ -181,3 +197,52 @@ def test_draft_documents_can_be_deleted(client, institution_user, application):
     assert res.status_code == 204
     detail = client.get(url, headers=auth_headers(institution_user)).json()
     assert detail["documents"] == []
+
+
+# --- application types (illustrative, pending APH verification) --------------------------
+
+NOT_CHECKLIST_TYPES = {DocumentType.EVC_REPORT, DocumentType.UNCLASSIFIED}
+
+
+@pytest.mark.parametrize("type_", list(APPLICATION_TYPES))
+def test_every_type_has_a_checklist_of_applicant_documents(type_):
+    checklist = APPLICATION_TYPES[type_].checklist
+    assert checklist and all(i.doc_type not in NOT_CHECKLIST_TYPES for i in checklist)
+
+
+@pytest.mark.parametrize("type_", list(APPLICATION_TYPES))
+def test_every_type_has_a_case_reference_code(type_):
+    assert type_ in TYPE_CODES
+
+
+def test_application_types_list_describes_each_type_and_its_declared_values(
+    client, institution_user
+):
+    body = client.get("/api/application-types", headers=auth_headers(institution_user)).json()
+    by_code = {t["code"]: t for t in body}
+    assert set(by_code) == set(APPLICATION_TYPES)
+    assert all(t["description"] for t in body)
+    assert by_code["increase_in_intake"]["declares"] == ["accredited"]
+    assert by_code["new_programme"]["declares"] == []
+
+
+@pytest.mark.parametrize("type_", list(APPLICATION_TYPES))
+def test_document_requirements_apply_to_every_type(type_):
+    with SessionLocal() as db:
+        rules = {
+            r.rule_code: r
+            for r in active_rules(db, Application(id=uuid.uuid4(), application_type=type_))
+        }
+    assert rules["DOC-REQ-001"].version == 3
+    assert {"LAND-LEASE-001", "FIRE-NOC-001"} <= set(rules)
+
+
+@pytest.mark.parametrize("type_", list(APPLICATION_TYPES))
+def test_ratio_rules_stay_with_extension_of_approval(type_):
+    with SessionLocal() as db:
+        codes = {
+            r.rule_code
+            for r in active_rules(db, Application(id=uuid.uuid4(), application_type=type_))
+        }
+    assert ("FAC-RATIO-001" in codes) == (type_ == "extension_of_approval")
+    assert ("FAC-CADRE-001" in codes) == (type_ == "extension_of_approval")

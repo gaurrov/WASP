@@ -1,3 +1,4 @@
+import uuid
 from datetime import date
 
 import pytest
@@ -40,6 +41,11 @@ def applies(**kw) -> dict:
         ("extension_of_approval", WorkflowRoute.SCRUTINY_ONLY),
         ("increase_in_intake", WorkflowRoute.SCRUTINY_EVC),
         ("new_programme", WorkflowRoute.EVC_SAC_SHC),
+        ("new_institution", WorkflowRoute.EVC_SAC_SHC),
+        ("change_of_site", WorkflowRoute.SCRUTINY_EVC),
+        ("merger_of_institutions", WorkflowRoute.EVC_SAC_SHC),
+        ("conversion_to_coed", WorkflowRoute.SCRUTINY_ONLY),
+        ("reduction_in_intake", WorkflowRoute.SCRUTINY_ONLY),
     ],
 )
 def test_each_application_type_has_a_route(type_, route):
@@ -55,6 +61,39 @@ def test_intake_threshold_boundary():
     assert at.route == WorkflowRoute.SCRUTINY_EVC and at.rule_code == "ROUTE-EXT-002"
     # A missing figure can never satisfy the threshold.
     assert derive_route("extension_of_approval", {}).route == WorkflowRoute.SCRUTINY_ONLY
+
+
+@pytest.mark.parametrize(
+    ("declared", "route", "code"),
+    [
+        ({"accredited": True}, WorkflowRoute.SCRUTINY_ONLY, "ROUTE-INT-002"),
+        ({"accredited": False}, WorkflowRoute.SCRUTINY_EVC, "ROUTE-INT-001"),
+        ({}, WorkflowRoute.SCRUTINY_EVC, "ROUTE-INT-001"),
+    ],
+)
+def test_accreditation_routes_an_increase_in_intake_to_scrutiny_only(declared, route, code):
+    decision = derive_route("increase_in_intake", {"sanctioned_intake": 60, **declared})
+    assert (decision.route, decision.rule_code) == (route, code)
+
+
+def test_a_boolean_condition_never_matches_a_number():
+    assert derive_route("increase_in_intake", {"accredited": 1}).rule_code == "ROUTE-INT-001"
+    assert derive_route("increase_in_intake", {"accredited": "true"}).rule_code == "ROUTE-INT-001"
+
+
+def test_boolean_conditions_only_accept_eq():
+    with pytest.raises(ValueError, match="only supports eq"):
+        rules_from(
+            {
+                "code": "X",
+                "applies_to": applies(
+                    application_type="new_programme",
+                    when=[{"field": "accredited", "op": "gte", "value": True}],
+                ),
+                "route": "scrutiny_only",
+                "norm_note": "n",
+            }
+        )
 
 
 def test_demo_application_stays_scrutiny_only():
@@ -322,3 +361,31 @@ def test_institution_state_scopes_routing(client, make_user):
         create(client, inst, application_type="new_programme").json()["routing"]["rule_code"]
         == "ROUTE-NEW-001"
     )
+
+
+def test_accreditation_reaches_the_route_through_preview_and_create(client, make_user):
+    inst, reviewer = make_user(UserRole.INSTITUTION), make_user(UserRole.REVIEWER)
+    for accredited, route in [(True, "scrutiny_only"), (False, "scrutiny_evc")]:
+        payload = {
+            **NEW_APP,
+            "application_type": "increase_in_intake",
+            "declared": {**NEW_APP["declared"], "accredited": accredited},
+        }
+        preview = client.post(
+            "/api/routing/preview", json=payload, headers=auth_headers(reviewer)
+        ).json()
+        created = create(client, inst, **payload).json()
+        assert preview["route"] == route == created["workflow_route"]
+        assert created["declared"]["accredited"] is accredited
+
+
+def test_create_stores_only_the_values_the_institution_gave(client, make_user):
+    inst = make_user(UserRole.INSTITUTION)
+    body = create(client, inst).json()
+    with SessionLocal() as db:
+        assert db.get(Application, uuid.UUID(body["id"])).declared == NEW_APP["declared"]
+
+
+def test_unknown_application_type_is_rejected_on_create(client, make_user):
+    inst = make_user(UserRole.INSTITUTION)
+    assert create(client, inst, application_type="nope").status_code == 422

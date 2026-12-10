@@ -5,7 +5,7 @@ import uuid
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 from sqlalchemy.orm import Session
 
 from app.api.applications import ApplicationDetail, build_detail, load_application
@@ -30,6 +30,7 @@ class PreviewDeclared(BaseModel):
     programme: str | None = Field(default=None, max_length=255)
     sanctioned_intake: int | None = Field(default=None, ge=0, le=10_000)
     faculty_count: int | None = Field(default=None, ge=0, le=10_000)
+    accredited: bool | None = None
 
 
 class PreviewIn(BaseModel):
@@ -54,6 +55,15 @@ class PreviewIn(BaseModel):
         if not m or (int(m[1]) + 1) % 100 != int(m[2]):
             raise ValueError("Academic year must look like 2026-27")
         return v
+
+    @model_validator(mode="after")
+    def accredited_only_where_declared(self):
+        # Only types that declare it may carry it; elsewhere it would show but never route.
+        if self.declared.accredited is not None and (
+            "accredited" not in APPLICATION_TYPES[self.application_type].declares
+        ):
+            raise ValueError("This application type doesn't take an accreditation declaration")
+        return self
 
 
 class PreviewOut(BaseModel):
@@ -88,6 +98,10 @@ class RouteOverrideIn(BaseModel):
 SYMBOLS = {"gte": ">=", "gt": ">", "lte": "<=", "lt": "<", "eq": "="}
 
 
+def _show(value: float | bool) -> str:
+    return str(value).lower() if isinstance(value, bool) else f"{value:g}"
+
+
 @router.post("/routing/preview", response_model=PreviewOut)
 def preview_route(body: PreviewIn, user: CurrentUser, db: DB) -> PreviewOut:
     state = body.state
@@ -117,7 +131,7 @@ def list_routing_rules(_: Staff) -> list[RoutingRuleOut]:
             status=r.status,
             priority=r.priority,
             application_type=r.application_type,
-            conditions=[f"{c.field} {SYMBOLS[c.op]} {c.value:g}" for c in r.conditions],
+            conditions=[f"{c.field} {SYMBOLS[c.op]} {_show(c.value)}" for c in r.conditions],
             states=list(r.states),
             route=r.route,
             reason=r.reason,

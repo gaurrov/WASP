@@ -298,3 +298,20 @@ def test_a_state_variant_with_case_and_spaces_lands_in_one_row(client, world):
     assert southern["total"] == 2
     assert [s["total"] for s in southern["states"]] == [2]
     assert southern["states"][0]["state"] == "Tamil Nadu"
+
+
+def test_application_type_filter_narrows_exports_and_is_audited(client, world):
+    case(client, world, "Chennai One")
+    case(client, world, "Pune One", "Maharashtra", application_type="change_of_site")
+    reviewer = world["reviewer"]
+    site = table(export(client, reviewer, "applications.csv", application_type="change_of_site"))
+    assert [r["institution"] for r in site] == ["Pune One"]
+    summary = client.get(
+        "/api/reports/summary",
+        params={"application_type": "change_of_site"},
+        headers=auth_headers(reviewer),
+    )
+    assert summary.json()["applications"] == 1
+    assert export(client, reviewer, "applications.csv", application_type="nope").status_code == 422
+    export(client, world["admin"], "applications.csv", application_type="change_of_site")
+    assert _exports()[-1].payload["filters"]["application_type"] == "change_of_site"

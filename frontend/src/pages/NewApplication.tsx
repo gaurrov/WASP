@@ -21,6 +21,7 @@ export default function NewApplication() {
   const [programme, setProgramme] = useState("");
   const [intake, setIntake] = useState("");
   const [faculty, setFaculty] = useState("");
+  const [accredited, setAccredited] = useState(false);
 
   const create = useMutation({
     mutationFn: createApplication,
@@ -31,13 +32,19 @@ export default function NewApplication() {
   });
 
   const selected = types?.find((t) => t.code === (type || types[0]?.code));
+  const declaresAccredited = selected?.declares.includes("accredited") ?? false;
 
   const onSubmit = (e: FormEvent) => {
     e.preventDefault();
     create.mutate({
       application_type: selected!.code,
       academic_year: academicYear,
-      declared: { programme, sanctioned_intake: Number(intake), faculty_count: Number(faculty) },
+      declared: {
+        programme,
+        sanctioned_intake: Number(intake),
+        faculty_count: Number(faculty),
+        ...(declaresAccredited ? { accredited } : {}),
+      },
     });
   };
 
@@ -53,8 +60,11 @@ export default function NewApplication() {
         <form onSubmit={onSubmit}>
           <Panel title="Application">
             <div className="grid gap-5 px-5 py-5 sm:grid-cols-2">
-              <Field label="Type">
-                <select value={type} onChange={(e) => setType(e.target.value)} className={inputClass}>
+              <Field label="Type" hint={selected?.description}>
+                <select value={type} onChange={(e) => {
+                  setType(e.target.value);
+                  setAccredited(false);
+                }} className={inputClass}>
                   {types?.map((t) => (
                     <option key={t.code} value={t.code}>
                       {t.label}
@@ -110,6 +120,24 @@ export default function NewApplication() {
                     className={inputClass}
                   />
                 </Field>
+                {declaresAccredited && (
+                  <label className="flex items-start gap-3 sm:col-span-2">
+                    <input
+                      type="checkbox"
+                      checked={accredited}
+                      onChange={(e) => setAccredited(e.target.checked)}
+                      className="mt-1"
+                    />
+                    <span>
+                      <span className="block font-bold">
+                        Programme is accredited (for example by NBA)
+                      </span>
+                      <span className="block text-sm text-muted">
+                        Declared by you; the system does not verify it
+                      </span>
+                    </span>
+                  </label>
+                )}
               </div>
             </div>
             <div className="flex flex-wrap items-center gap-3 border-t px-5 py-4">
@@ -122,7 +150,14 @@ export default function NewApplication() {
         </form>
 
         <div className="space-y-6">
-          {selected && <RoutePreviewPanel type={selected.code} academicYear={academicYear} intake={intake} />}
+          {selected && (
+            <RoutePreviewPanel
+              type={selected.code}
+              academicYear={academicYear}
+              intake={intake}
+              accredited={declaresAccredited ? accredited : undefined}
+            />
+          )}
           {selected && (
             <Panel title="Documents you'll need">
               <ul className="space-y-2 px-5 py-4 text-sm">

@@ -1,7 +1,13 @@
 import { useQuery } from "@tanstack/react-query";
 import { Download } from "lucide-react";
 import { useState } from "react";
-import { fetchAnalytics, fetchStaff, knownRegion, type StaffUser } from "../applications";
+import {
+  fetchAnalytics,
+  fetchApplicationTypes,
+  fetchStaff,
+  knownRegion,
+  type StaffUser,
+} from "../applications";
 import { useAuth } from "../auth";
 import Layout from "../components/Layout";
 import {
@@ -58,6 +64,7 @@ export default function ReportsPage() {
   const set = (key: keyof ReportFilters) => (e: { target: { value: string } }) =>
     setFilters((f) => ({ ...f, [key]: e.target.value }));
   const regions = useQuery({ queryKey: ["analytics", "regions"], queryFn: fetchAnalytics });
+  const types = useQuery({ queryKey: ["application-types"], queryFn: fetchApplicationTypes });
   const states = [
     ...new Set([
       ...(regions.data?.by_region.flatMap((r) => r.states.map((s) => s.state)) ?? []),
@@ -122,6 +129,20 @@ export default function ReportsPage() {
               {ROUTES.map(([v, l]) => (
                 <option key={v} value={v}>
                   {l}
+                </option>
+              ))}
+            </select>
+          </Field>
+          <Field label="Type">
+            <select
+              value={filters.application_type ?? ""}
+              onChange={set("application_type")}
+              className={small}
+            >
+              <option value="">Any type</option>
+              {types.data?.map((t) => (
+                <option key={t.code} value={t.code}>
+                  {t.label}
                 </option>
               ))}
             </select>

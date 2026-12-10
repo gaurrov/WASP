@@ -79,11 +79,17 @@ def spread() -> None:
     """One submitted case per extra institution, so the regional heatmap spans several regions.
     No documents are uploaded: each case stays pending, as an incomplete real one would."""
     require_dev()
-    for role in ("institution2", "institution3", "institution4"):
+    # One fixed type per institution, so the heatmap and reports show all three routes.
+    types = {
+        "institution2": "extension_of_approval",  # scrutiny only
+        "institution3": "change_of_site",  # scrutiny with expert visit
+        "institution4": "increase_in_intake",  # not accredited, so scrutiny with expert visit
+    }
+    for role, application_type in types.items():
         inst = Client(role)
         if inst.get("/applications"):  # already seeded: running it again adds nothing
             continue
-        body = {"application_type": "extension_of_approval", "academic_year": "2026-27"}
+        body = {"application_type": application_type, "academic_year": "2026-27"}
         app_id = inst.post("/applications", {**body, "declared": DECLARED}, expect=201)["id"]
         inst.post(f"/applications/{app_id}/submit")
 
