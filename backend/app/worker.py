@@ -13,6 +13,7 @@ celery_app.conf.update(
         "app.workflow.tasks",
         "app.monitoring.tasks",
         "app.notifications.tasks",
+        "app.integrations.tasks",
     ],
     # Tests run tasks inline so the whole upload → extraction path is exercised synchronously.
     task_always_eager=settings.celery_eager,

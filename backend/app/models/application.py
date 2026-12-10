@@ -80,6 +80,14 @@ class Document(IdMixin, TimestampMixin, Base):
     application: Mapped[Application] = relationship(back_populates="documents")
     facts: Mapped[list["ExtractedFact"]] = relationship(back_populates="document")
 
+    @property
+    def source(self) -> str | None:
+        # The storage key is server-chosen: applications/{app}/digilocker/{doc}/{file}. A filename
+        # can't forge it, since uploads never get the "digilocker" folder.
+        parts = self.storage_key.split("/")
+        is_fetch = len(parts) == 5 and parts[2] == "digilocker"
+        return "Fetched from DigiLocker (mock)" if is_fetch else None
+
 
 class ExtractedFact(IdMixin, TimestampMixin, Base):
     """A single extracted value with provenance, so every finding can point back to a page."""

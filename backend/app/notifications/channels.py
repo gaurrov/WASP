@@ -9,6 +9,7 @@ from typing import Protocol
 import redis
 
 from app.config import Settings, get_settings
+from app.integrations import IntegrationError, check_remote
 
 log = logging.getLogger(__name__)
 
@@ -121,7 +122,25 @@ class Smtp:
             raise ChannelError(f"{type(exc).__name__}: {exc}") from exc
 
 
+class Sandes:
+    """Mock SMS-style channel. Outside mock mode it fails through the shared integration stub."""
+
+    name = "sandes"
+
+    def send(self, message: Message) -> None:
+        try:
+            if get_settings().sandes_mode != "mock":
+                check_remote("sandes")
+        except IntegrationError as exc:
+            raise ChannelError(str(exc)) from exc
+
+
 def enabled_channels(settings: Settings | None = None) -> list[Channel]:
-    """The email channel in use: SMTP when configured, otherwise the dev mailbox."""
+    """The email channel in use (SMTP when configured, otherwise the dev mailbox), plus Sandes
+    when its mock is on."""
     settings = settings or get_settings()
-    return [Smtp(settings)] if settings.smtp_host else [DevMailbox()]
+    channels: list[Channel] = [Smtp(settings)] if settings.smtp_host else [DevMailbox()]
+    # shortcut: no mobile on User, so the Sandes mock uses the email; add a mobile field when real
+    if settings.sandes_mode != "off":
+        channels.append(Sandes())
+    return channels

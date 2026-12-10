@@ -180,6 +180,7 @@ WASP/
 |---|---|---|
 | `main.py` | FastAPI app, CORS, router registration | `uvicorn app.main:app` |
 | `config.py` | All settings, read from `WASP_*` environment variables | `get_settings()` |
+| `integrations/` | Mock NSWS, DigiLocker and eSign: each call is rate limited, audited as `integration_call`, and can never fail a case. `approval_order.py` renders the approval order PDF | `call()`, `status()`, `approval_order.render()` |
 | `db.py` | SQLAlchemy engine and session factory | `get_db()` dependency, `SessionLocal` |
 | `auth.py` | Password hashing (bcrypt), JWT issue/verify, role guard | `CurrentUser`, `require_roles(...)` |
 | `storage.py` | S3 client and bucket bootstrap | `get_s3()`, `ensure_bucket()` |
@@ -566,6 +567,16 @@ safely. If Redis is down, uploads still succeed and documents stay `pending` unt
 
 ---
 
+## Government integrations (mock only)
+
+Mock only - WASP has no access to NSWS, DigiLocker, eSign or Sandes. Sandbox and production modes raise "not configured" and contain no real clients.
+
+- **NSWS.** An optional `nsws_id` on a new application is looked up, and a decision pushes the case status (both audited).
+- **DigiLocker.** `POST /api/applications/{id}/documents/digilocker` fetches a synthetic `digilocker://mock/...` file and stores it through the normal upload checks. Its storage folder marks it as fetched, which a file upload cannot set.
+- **eSign.** The competent authority can sign an approved decision (`approval-order/esign`). The signature is an HMAC with a public demo key and never changes the status.
+- **Sandes.** An outbox channel that addresses the email.
+- `GET /api/integrations/status` (admin) lists each adapter's mode and last audited call.
+
 ## Configuration
 
 Settings come from `WASP_*` environment variables (or `backend/.env`); `docker-compose.yml`
@@ -601,6 +612,11 @@ provides dev defaults.
 | `WASP_PUBLIC_RATE_LIMIT_PER_MINUTE` | `60` | Requests per minute per client address for `/api/public/*`; beyond it, 429 with `Retry-After`. Counts live in Redis; if Redis is down the pages stay up |
 | `WASP_PUBLIC_BASE_URL` | `http://localhost:5173` | Prefix of the links inside emails |
 | `WASP_SMTP_HOST` / `_PORT` / `_USER` / `_PASSWORD` / `_FROM` / `_STARTTLS` | empty / `587` / empty / empty / `wasp@localhost` / `true` | Setting the host switches the email channel from the dev mailbox to SMTP |
+| `WASP_NSWS_MODE` / `WASP_DIGILOCKER_MODE` / `WASP_ESIGN_MODE` | `mock` | `mock` is offline and labelled. `sandbox` and `production` raise "not configured" or "pending onboarding"; no real client exists |
+| `WASP_SANDES_MODE` | `off` | `mock` adds a Sandes channel to the outbox; `sandbox` or `production` make it fail, which demonstrates an outage |
+| `WASP_NSWS_BASE_URL` / `_API_KEY` (same for `DIGILOCKER`, `ESIGN`, `SANDES`) | empty | Read only by future real clients; never defaulted |
+| `WASP_INTEGRATION_CALLS_PER_MINUTE` | `30` | Per adapter; beyond it a call is audited as `rate_limited` |
+| `WASP_INTEGRATION_TIMEOUT_SECONDS` | `10` | For future real clients; the mocks never wait |
 | `OMP_THREAD_LIMIT` | `1` (compose) | One Tesseract thread per worker process |
 | `WASP_STORAGE_BACKEND` / `WASP_LOCAL_STORAGE_DIR` | `s3` / `./data/documents` | `local` stores documents in a directory instead of S3 (running without Docker) |
 | `WASP_LLM_ENABLED` / `WASP_LLM_MODEL_ID` / `WASP_LLM_MAX_NEW_TOKENS` | `false` / empty / `220` | Optional local LLM for the reviewer brief; needs `torch` and `transformers`, which the image doesn't include |

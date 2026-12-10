@@ -32,6 +32,7 @@ from app import undertakings
 from app.audit import record_event
 from app.config import get_settings
 from app.db import SessionLocal
+from app.integrations.tasks import request_nsws_push
 from app.milestones import ensure_stage_milestones, missing_milestones, stage_milestones
 from app.models import Application, Document, Finding
 from app.models.enums import (
@@ -301,6 +302,7 @@ def finalize(state: CaseState) -> CaseState:
             conditions=len(conds),
         )
         db.commit()
+        request_nsws_push(application.id)
     return {}
 
 
@@ -384,6 +386,7 @@ def decide_appeal(state: CaseState) -> CaseState:
         )
         producers.appeal_decided(db, application, event["outcome"], event["reason"], decided_at)
         db.commit()
+        request_nsws_push(application.id)
     return {}
 
 

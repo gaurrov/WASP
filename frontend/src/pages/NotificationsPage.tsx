@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useSearchParams } from "react-router";
 import {
   attemptDelivery,
+  fetchIntegrations,
   fetchNotifications,
   fetchOutbox,
   markAllRead,
@@ -33,7 +34,8 @@ export default function NotificationsPage() {
   const isAdmin = user?.role === "admin";
   // The tab lives in the URL (?tab=delivery) so it can be linked to and survives a reload.
   const [params, setParams] = useSearchParams();
-  const tab = params.get("tab") === "delivery" ? "delivery" : "messages";
+  const requested = params.get("tab");
+  const tab = requested === "delivery" || requested === "integrations" ? requested : "messages";
   const outbox = useQuery({ queryKey: ["outbox"], queryFn: fetchOutbox, enabled: isAdmin, refetchInterval: 10_000 });
   const problems = (outbox.data?.counts.failed ?? 0) + (outbox.data?.counts.dead ?? 0);
 
@@ -47,14 +49,17 @@ export default function NotificationsPage() {
         <QueueTabs
           label="Notification views"
           active={tab}
-          onChange={(k) => setParams(k === "delivery" ? { tab: "delivery" } : {}, { replace: true })}
+          onChange={(k) => setParams(k === "messages" ? {} : { tab: k }, { replace: true })}
           tabs={[
             { key: "messages", label: "Messages" },
             { key: "delivery", label: "Delivery", count: problems },
+            { key: "integrations", label: "Integrations" },
           ]}
         />
       )}
-      {tab === "delivery" && isAdmin ? <DeliveryTab /> : <Messages />}
+      {tab === "integrations" && isAdmin && <IntegrationsTab />}
+      {tab === "delivery" && isAdmin && <DeliveryTab />}
+      {(!isAdmin || tab === "messages") && <Messages />}
     </Layout>
   );
 }
@@ -138,6 +143,43 @@ function Message({ n, onOpen }: { n: AppNotification; onOpen: () => void }) {
         </div>
       </div>
     </li>
+  );
+}
+
+// --- Integrations (admin) ----------------------------------------------------------------
+const MODE_LABELS: Record<string, string> = { mock: "Mock", off: "Off" };
+
+function IntegrationsTab() {
+  const { data, isLoading, error } = useQuery({ queryKey: ["integrations"], queryFn: fetchIntegrations, refetchInterval: 10_000 });
+  if (isLoading) return <p className="text-muted" role="status">Loading the integrations…</p>;
+  if (error || !data) return <ErrorText>{error?.message ?? "The integrations could not be loaded."}</ErrorText>;
+
+  return (
+    <div className="space-y-8">
+      <Notice tone="info" title={data.notice}>
+        Each adapter runs offline and labels its output mock. Every call is recorded in the audit log.
+      </Notice>
+      <Panel title="Adapters">
+        <ul className="divide-y">
+          {data.adapters.map((a) => (
+            <li key={a.adapter} className="grid gap-2 px-5 py-4 sm:grid-cols-[1fr_auto_2fr] sm:items-start">
+              <p className="font-bold">{a.label}</p>
+              <p>
+                <Pill tone={a.mode === "off" ? "neutral" : a.mode === "mock" ? "info" : "fail"}>
+                  {MODE_LABELS[a.mode] ?? "Not connected"}
+                </Pill>
+              </p>
+              <p className="text-[13px] text-muted">
+                {a.last_call
+                  ? `Last ${a.last_call.outcome.replaceAll("_", " ")}, ${timeAgo(a.last_call.at)}`
+                  : "No calls yet"}
+                {a.last_call?.error && <span className="block text-sm text-fail">Last error: {a.last_call.error}</span>}
+              </p>
+            </li>
+          ))}
+        </ul>
+      </Panel>
+    </div>
   );
 }
 

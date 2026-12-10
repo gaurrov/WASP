@@ -9,9 +9,11 @@ import {
   fileAppeal,
   humanize,
   lowerFirst,
+  openApprovalOrder,
   recommendApplication,
   requestClarification,
   scheduleAppealHearing,
+  signApprovalOrder,
   transitionStage,
   type ApplicationDetail,
   type Owner,
@@ -83,10 +85,42 @@ export function CaseNotice({ app, workflow }: { app: ApplicationDetail; workflow
     return (
       <Notice tone={approved ? "pass" : "fail"} title={`${approved ? "Approved" : "Rejected"}: reviewer's reason`}>
         <p className="whitespace-pre-line">{workflow.decision.reason}</p>
+        {approved && <ApprovalOrder app={app} esign={workflow.decision.esign} />}
       </Notice>
     );
   }
   return null;
+}
+
+function ApprovalOrder({ app, esign }: { app: ApplicationDetail; esign?: NonNullable<Workflow["decision"]>["esign"] }) {
+  const { user } = useAuth();
+  const invalidate = useInvalidateCase(app.id);
+  const sign = useMutation({ mutationFn: () => signApprovalOrder(app.id), onSuccess: invalidate });
+  const [openError, setOpenError] = useState<string | null>(null);
+  return (
+    <div className="mt-3 flex flex-wrap items-center gap-3 text-sm">
+      <Button
+        size="sm"
+        onClick={() => {
+          setOpenError(null);
+          openApprovalOrder(app.id).catch((e: unknown) => setOpenError(e instanceof Error ? e.message : String(e)));
+        }}
+      >
+        Approval order (PDF)
+      </Button>
+      {openError && <span className="text-fail">{openError}</span>}
+      {esign ? (
+        <span className="text-muted">Signed (mock): {esign.certificate.subject}</span>
+      ) : (
+        user?.role === "competent_authority" && (
+          <Button size="sm" variant="stamp" disabled={sign.isPending} onClick={() => sign.mutate()}>
+            eSign (mock)
+          </Button>
+        )
+      )}
+      {sign.error && <span className="text-fail">{sign.error.message}</span>}
+    </div>
+  );
 }
 
 /** The reviewer's and committee officer's controls. What happens next, in words, is the next-action
