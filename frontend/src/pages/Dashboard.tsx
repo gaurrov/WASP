@@ -14,6 +14,7 @@ import {
 import { canReview } from "../api";
 import { useAuth } from "../auth";
 import AlertCard from "../components/AlertCard";
+import RegionHeatmap from "../components/RegionHeatmap";
 import TaskList from "../components/TaskList";
 import Layout from "../components/Layout";
 import {
@@ -142,37 +143,10 @@ export default function Dashboard() {
           </Panel>
 
           <Panel
-            title="By state"
+            title="Pending by region"
             actions={<span className="text-xs text-muted">{analytics.total_submitted} submitted</span>}
           >
-            {analytics.by_region.length === 0 ? (
-              <p className="px-5 py-5 text-sm text-muted">No submitted applications across regions yet.</p>
-            ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full text-left text-sm">
-                  <thead className="border-b text-xs text-muted">
-                    <tr>
-                      <th className="px-5 py-2.5 font-normal">State</th>
-                      <th className="px-3 py-2.5 font-normal">Total</th>
-                      <th className="px-3 py-2.5 font-normal">Pending</th>
-                      <th className="px-3 py-2.5 font-normal">Approved</th>
-                      <th className="px-5 py-2.5 font-normal">Rejected</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y">
-                    {analytics.by_region.map((r) => (
-                      <tr key={r.region}>
-                        <td className="px-5 py-2.5 font-medium">{r.region}</td>
-                        <td className="px-3 py-2.5">{r.total}</td>
-                        <td className="px-3 py-2.5 text-review">{r.pending}</td>
-                        <td className="px-3 py-2.5 text-pass">{r.approved}</td>
-                        <td className="px-5 py-2.5 text-fail">{r.rejected}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
+            <RegionHeatmap analytics={analytics} />
           </Panel>
         </div>
       )}

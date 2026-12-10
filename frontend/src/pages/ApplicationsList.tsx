@@ -1,7 +1,14 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
-import { Link } from "react-router";
-import { ROUTE_LABELS, fetchQueues, type QueueGroup, type QueueItem } from "../applications";
+import { Link, useSearchParams } from "react-router";
+import {
+  ROUTE_LABELS,
+  fetchAnalytics,
+  fetchQueues,
+  knownRegion,
+  type QueueGroup,
+  type QueueItem,
+} from "../applications";
 import { useAuth } from "../auth";
 import { CaseHolderControls } from "../components/CaseHolder";
 import Layout from "../components/Layout";
@@ -35,7 +42,22 @@ export default function ApplicationsList() {
   const isInstitution = user?.role === "institution";
   const isCommittee = user?.role === "committee_officer";
   const [active, setActive] = useState<string | null>(null);
-  const { data, isLoading, error } = useQuery({ queryKey: ["queues"], queryFn: fetchQueues });
+  const [params, setParams] = useSearchParams();
+  const state = params.get("state") ?? undefined;
+  const asked = params.get("region") ?? undefined;
+  // The queue only takes filters from staff; the region list tells us which codes are real.
+  const { data: analytics } = useQuery({
+    queryKey: ["analytics"],
+    queryFn: fetchAnalytics,
+    enabled: !isInstitution,
+  });
+  const region = !isInstitution && knownRegion(asked, analytics) ? asked : undefined;
+  const regionUnknown = !isInstitution && !!asked && !!analytics && !knownRegion(asked, analytics);
+  const regionName = analytics?.by_region.find((r) => r.code === region)?.name ?? region;
+  const { data, isLoading, error } = useQuery({
+    queryKey: ["queues", state, region],
+    queryFn: () => fetchQueues({ state, region }),
+  });
 
   const groups = data?.groups ?? [];
   // Start on the first tab that has something in it, but keep the user's own choice afterwards.
@@ -61,6 +83,17 @@ export default function ApplicationsList() {
         }
       />
 
+      {!isInstitution && (state || region) && (
+        <p className="mb-4 text-sm text-muted">
+          Filtered to {region ? `${regionName} region` : state}.{" "}
+          <button type="button" className="text-link underline" onClick={() => setParams({})}>
+            Show all
+          </button>
+        </p>
+      )}
+      {regionUnknown && (
+        <p className="mb-4 text-sm text-muted">That region isn&apos;t recognised; showing all regions.</p>
+      )}
       {error && <ErrorText>{error.message}</ErrorText>}
       {isLoading && <p className="text-muted">Loading the queue…</p>}
 

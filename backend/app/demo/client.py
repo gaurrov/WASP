@@ -17,6 +17,9 @@ ACCOUNTS = {
     "reviewer2": "reviewer2@wasp.dev",
     "committee": "committee@wasp.dev",
     "admin": "admin@wasp.dev",
+    "institution2": "institution2@wasp.dev",
+    "institution3": "institution3@wasp.dev",
+    "institution4": "institution4@wasp.dev",
 }
 
 

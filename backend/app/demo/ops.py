@@ -20,6 +20,7 @@ from app.audit import verify_chain
 from app.config import get_settings
 from app.db import SessionLocal, engine
 from app.demo.client import ACCOUNTS, API, Client, DemoError
+from app.demo.scenario import DECLARED
 from app.models import Application, ComplianceRule, RegulatorySource, User, WorkflowEvent
 from app.models.enums import RuleStatus, UserRole
 from app.monitoring.tasks import BEAT_HEARTBEAT_KEY
@@ -67,6 +68,19 @@ def reset() -> None:
         keys = [{"Key": o["Key"]} for o in page.get("Contents", [])]
         if keys:
             s3.delete_objects(Bucket=bucket, Delete={"Objects": keys})
+
+
+def spread() -> None:
+    """One submitted case per extra institution, so the regional heatmap spans several regions.
+    No documents are uploaded: each case stays pending, as an incomplete real one would."""
+    require_dev()
+    for role in ("institution2", "institution3", "institution4"):
+        inst = Client(role)
+        if inst.get("/applications"):  # already seeded: running it again adds nothing
+            continue
+        body = {"application_type": "extension_of_approval", "academic_year": "2026-27"}
+        app_id = inst.post("/applications", {**body, "declared": DECLARED}, expect=201)["id"]
+        inst.post(f"/applications/{app_id}/submit")
 
 
 # --- prefetch ----------------------------------------------------------------------------

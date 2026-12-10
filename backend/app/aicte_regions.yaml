@@ -1,0 +1,53 @@
+# AICTE regional offices and the states each one covers. Read by app/regions.py.
+#
+# PROVISIONAL. The state-to-office assignment below is NOT verified against an AICTE source. An
+# admin must verify it against the official list before the heatmap is treated as authoritative.
+# Until then the app shows "provisional mapping" wherever regions appear.
+#
+# Fields
+#   version   identity. Changing the assignment means bumping this number.
+#   status    provisional | verified
+#   note      plain-language statement of how far the mapping can be trusted
+#   regions   code (stable URL key), name, office (city of the regional office), states
+#             (as stored on institutions; matched case- and space-insensitively).
+# A state listed in no region shows under "Unmapped", never dropped.
+
+version: 1
+status: provisional
+note: The state-to-office assignment is not verified against an AICTE source. Verify it before relying on regional totals.
+regions:
+  - code: central
+    name: Central
+    office: Bhopal
+    states: [Madhya Pradesh, Chhattisgarh, Gujarat]
+  - code: eastern
+    name: Eastern
+    office: Kolkata
+    states:
+      [West Bengal, Odisha, Jharkhand, Assam, Arunachal Pradesh, Manipur, Meghalaya, Mizoram,
+       Nagaland, Sikkim, Tripura, Andaman and Nicobar Islands]
+  - code: north_western
+    name: North-Western
+    office: Chandigarh
+    states:
+      [Punjab, Haryana, Himachal Pradesh, Jammu and Kashmir, Ladakh, Chandigarh, Delhi, Rajasthan]
+  - code: northern
+    name: Northern
+    office: Kanpur
+    states: [Uttar Pradesh, Uttarakhand, Bihar]
+  - code: south_central
+    name: South-Central
+    office: Hyderabad
+    states: [Telangana, Andhra Pradesh]
+  - code: southern
+    name: Southern
+    office: Chennai
+    states: [Tamil Nadu, Puducherry]
+  - code: south_western
+    name: South-Western
+    office: Bengaluru
+    states: [Karnataka, Kerala, Lakshadweep]
+  - code: western
+    name: Western
+    office: Mumbai
+    states: [Maharashtra, Goa, Dadra and Nagar Haveli and Daman and Diu]

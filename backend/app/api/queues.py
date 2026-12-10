@@ -13,7 +13,11 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.api.applications import ApplicationSummary, load_application, to_summary
+from app.api.applications import (
+    ApplicationSummary,
+    load_application,
+    to_summary,
+)
 from app.audit import record_event
 from app.auth import CurrentUser, require_roles
 from app.db import get_db
@@ -32,7 +36,7 @@ from app.queues import (
     stage_owner,
     waiting_since_map,
 )
-from app.regions import in_state
+from app.regions import RegionParam, in_region, in_state
 
 router = APIRouter(tags=["queues"])
 
@@ -100,7 +104,9 @@ STAFF_GROUPS = [
 
 
 @router.get("/queues", response_model=QueuesOut)
-def get_queues(user: CurrentUser, db: DB, state: str | None = None) -> QueuesOut:
+def get_queues(
+    user: CurrentUser, db: DB, state: str | None = None, region: RegionParam = None
+) -> QueuesOut:
     query = (
         select(Application, Institution.name)
         .join(Institution, Institution.id == Application.institution_id)
@@ -115,6 +121,8 @@ def get_queues(user: CurrentUser, db: DB, state: str | None = None) -> QueuesOut
         query = query.where(Application.status != ApplicationStatus.DRAFT)
     if state and user.role != UserRole.INSTITUTION:
         query = query.where(in_state(state))  # a filter the user can widen, not a restriction
+    if region and user.role != UserRole.INSTITUTION:
+        query = query.where(in_region(region))
     rows = list(db.execute(query))
     apps = [a for a, _ in rows]
     since = waiting_since_map(db, apps)

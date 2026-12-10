@@ -567,7 +567,8 @@ def test_committee_dashboard_numbers_describe_the_committee_queue_only(client, w
     assert status_of(client, c, evc) == "ready_for_decision"
     analytics = get(client, c, "applications/analytics")
     assert analytics["total_submitted"] == 0 and analytics["pending_count"] == 0
-    assert analytics["by_stage"] == {} and analytics["by_region"] == []
+    assert analytics["by_stage"] == {}
+    assert all(r["total"] == 0 for r in analytics["by_region"])  # zero rows are still listed
 
 
 def test_application_type_labels_use_sentence_case():
@@ -575,3 +576,40 @@ def test_application_type_labels_use_sentence_case():
 
     for t in APPLICATION_TYPES.values():
         assert t.label == t.label[0].upper() + t.label[1:].lower(), t.label
+
+
+def test_analytics_always_lists_all_eight_regions_in_order(client, world):
+    analytics = get(client, world["reviewer"], "applications/analytics")
+    assert [r["code"] for r in analytics["by_region"][:8]] == [
+        "central",
+        "eastern",
+        "north_western",
+        "northern",
+        "south_central",
+        "southern",
+        "south_western",
+        "western",
+    ]
+    assert analytics["regions_provisional"] is True and analytics["regions_note"]
+
+
+def test_region_filter_narrows_the_queue(client, world):
+    reviewer = world["reviewer"]
+    app_id = create(client, world["inst"])  # the fixture institution has no state: unmapped
+    submit(client, world["inst"], app_id)
+
+    def queued(path):
+        return {i["id"] for g in get(client, reviewer, path)["groups"] for i in g["items"]}
+
+    assert app_id in queued("queues?region=unmapped")
+    assert app_id not in queued("queues?region=southern")
+
+
+def test_region_filter_does_not_widen_committee_scope(client, world):
+    committee = world["committee"]
+
+    def ids(path):
+        return {i["id"] for g in get(client, committee, path)["groups"] for i in g["items"]}
+
+    assert ids("queues?region=unmapped") == {world["evc"]}
+    assert ids("queues?region=southern") == set()

@@ -71,3 +71,10 @@ export async function login(email: string, password: string): Promise<void> {
   });
   tokenStore.set(access_token);
 }
+
+export const query = (params: Record<string, string | number | undefined>) => {
+  const q = new URLSearchParams();
+  for (const [k, v] of Object.entries(params)) if (v !== undefined && v !== "") q.set(k, String(v));
+  const s = q.toString();
+  return s ? `?${s}` : "";
+};

@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { Download } from "lucide-react";
 import { useState } from "react";
-import { fetchAnalytics, fetchStaff, type StaffUser } from "../applications";
+import { fetchAnalytics, fetchStaff, knownRegion, type StaffUser } from "../applications";
 import { useAuth } from "../auth";
 import Layout from "../components/Layout";
 import {
@@ -17,7 +17,7 @@ import {
   inputClass,
 } from "../components/ui";
 import { IntegrityCheck } from "../components/WorkflowPanel";
-import { Link } from "react-router";
+import { Link, useSearchParams } from "react-router";
 import {
   downloadReport,
   fetchAuditLog,
@@ -46,12 +46,30 @@ const small = inputClass.replace("h-10", "h-9") + " text-sm";
 export default function ReportsPage() {
   const { user } = useAuth();
   // The user's own region is where the page starts. They can widen it to every state.
-  const [filters, setFilters] = useState<ReportFilters>({ state: user?.region ?? "" });
+  // A region or state in the link (from the heatmap) takes precedence.
+  const [params] = useSearchParams();
+  const linkedRegion = params.get("region") ?? "";
+  const [filters, setFilters] = useState<ReportFilters>({
+    region: linkedRegion,
+    state: params.get("state") ?? (linkedRegion ? "" : (user?.region ?? "")),
+  });
   const set = (key: keyof ReportFilters) => (e: { target: { value: string } }) =>
     setFilters((f) => ({ ...f, [key]: e.target.value }));
   const regions = useQuery({ queryKey: ["analytics", "regions"], queryFn: fetchAnalytics });
-  const states = [...new Set([...(regions.data?.by_region.map((r) => r.region) ?? []), user?.region ?? ""])].filter(Boolean);
-  const summary = useQuery({ queryKey: ["reports", "summary", filters], queryFn: () => fetchSummary(filters) });
+  const states = [
+    ...new Set([
+      ...(regions.data?.by_region.flatMap((r) => r.states.map((s) => s.state)) ?? []),
+      user?.region ?? "",
+    ]),
+  ].filter(Boolean);
+  // A region the server does not list is dropped before any request, so no raw 422 reaches the page.
+  const regionOk = knownRegion(filters.region, regions.data);
+  const regionUnknown = !!regions.data && !regionOk;
+  const active = regionOk ? filters : { ...filters, region: "" };
+  const summary = useQuery({
+    queryKey: ["reports", "summary", active],
+    queryFn: () => fetchSummary(active),
+  });
 
   return (
     <Layout>
@@ -59,8 +77,25 @@ export default function ReportsPage() {
         title="Reports"
         description="Where cases spend their time, what is late, and exports you can open in a spreadsheet."
       />
+      {regionUnknown && (
+        <p className="mb-4 text-sm text-muted">That region isn't recognised; showing all regions.</p>
+      )}
       <Panel title="Filters" className="mb-8">
         <div className="grid gap-4 px-5 py-4 sm:grid-cols-2 lg:grid-cols-5">
+          <Field label="Region">
+            <select
+              value={active.region ?? ""}
+              onChange={(e) => setFilters((f) => ({ ...f, region: e.target.value, state: "" }))}
+              className={small}
+            >
+              <option value="">All regions</option>
+              {regions.data?.by_region.map((r) => (
+                <option key={r.code} value={r.code}>
+                  {r.name}
+                </option>
+              ))}
+            </select>
+          </Field>
           <Field label="State" hint={user?.region ? `Your region is ${user.region}.` : undefined}>
             <select value={filters.state ?? ""} onChange={set("state")} className={small}>
               <option value="">All states</option>
@@ -96,7 +131,7 @@ export default function ReportsPage() {
             <input type="date" value={filters.date_to ?? ""} onChange={set("date_to")} className={small} />
           </Field>
         </div>
-        <Downloads filters={filters} />
+        <Downloads filters={active} />
       </Panel>
 
       {summary.isLoading && (
@@ -112,7 +147,7 @@ export default function ReportsPage() {
         />
       )}
       {summary.data && summary.data.applications > 0 && <SummaryView data={summary.data} />}
-      {summary.data && summary.data.applications > 0 && <LeaseRiskPanel filters={filters} />}
+      {summary.data && summary.data.applications > 0 && <LeaseRiskPanel filters={active} />}
       {user?.role === "admin" && <AuditLog />}
     </Layout>
   );

@@ -1,7 +1,8 @@
-import { api, ApiError, tokenStore } from "./api";
+import { api, ApiError, query, tokenStore } from "./api";
 
 export interface ReportFilters {
   state?: string;
+  region?: string;
   status?: string;
   route?: string;
   date_from?: string;
@@ -46,13 +47,6 @@ export interface AuditPage {
   offset: number;
   event_types: string[];
 }
-
-const query = (params: Record<string, string | number | undefined>) => {
-  const q = new URLSearchParams();
-  for (const [k, v] of Object.entries(params)) if (v !== undefined && v !== "") q.set(k, String(v));
-  const s = q.toString();
-  return s ? `?${s}` : "";
-};
 
 export const fetchSummary = (f: ReportFilters) => api<Summary>(`/reports/summary${query({ ...f })}`);
 export const fetchAuditLog = (p: Record<string, string | number | undefined>) =>

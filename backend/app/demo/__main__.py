@@ -36,6 +36,7 @@ def main() -> int:
     sub.add_parser("prefetch")
     sub.add_parser("preflight")
     sub.add_parser("reset")
+    sub.add_parser("spread")
     load_cmd = sub.add_parser("load")
     load_cmd.add_argument("--story", choices=["main", "committee"], default="main")
     load_cmd.add_argument("--stage", choices=[*scenario.STAGES, *committee.STAGES])
@@ -74,6 +75,10 @@ def main() -> int:
                 raise SystemExit(f"main stages: {', '.join(scenario.STAGES)}")
             demo = scenario.run(until=stage)
             print(f"Loaded stage '{stage}': http://127.0.0.1:5173/applications/{demo.app_id}")
+    elif args.command == "spread":
+        ops.require_dev()
+        ops.spread()
+        print("Spread: one pending case for each of three more institutions.")
     elif args.command == "rehearse":
         return rehearse(args.times)
     elif args.command == "metrics":
@@ -115,6 +120,12 @@ def rehearse(times: int) -> int:
             return 1
         steps = " · ".join(f"{k} {v:.1f}s" for k, v in story.timings.items())
         print(f"Run {i}/{times}: story 2 passed in {time.perf_counter() - second:.1f}s  ({steps})")
+    try:  # other regions for the heatmap; the story itself is unchanged
+        ops.spread()
+    except (DemoError, Exception) as exc:  # noqa: BLE001 — report it like a failed run
+        print(f"Spread FAILED — {exc}")
+        traceback.print_exc()
+        return 1
     caught, total = sum(runs[-1].detected.values()), len(runs[-1].detected)
     print(f"\n{times}/{times} rehearsals passed (both stories); {caught}/{total} issues caught.")
     return 0

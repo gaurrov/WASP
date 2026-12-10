@@ -69,6 +69,10 @@ officer, who only ever sees cases at an EVC or SAC/SHC stage). Have `data/synthe
 | 13 | 6:35 | Reviewer | Scroll to the **Audit trail**. | "Every upload, extraction, rule run, review, decision and alert, with who and when." |
 | 14 | 6:55 | Reviewer | **Reports** → **Land lease risk**. Point at the case on leased land, its last safe admission date and the *within 180 days* tag. Then open the case's validity panel. | "The campus is leased, so the lease has to outlast the course. This is the last date a student can be admitted and still finish inside it. The rule is a draft: its course lengths are a working table, not yet checked against the handbook." |
 
+### Optional: regional heatmap (~2 min, after step 3)
+
+Run `docker compose exec backend python -m app.demo spread` if the heatmap is empty. Dashboard: **Pending by region**. Click **Southern**, open its state **Tamil Nadu**, then **Open queue** for the filtered work queue. The region mapping is provisional, and the panel says so.
+
 ### Optional: routing and queues (~2 min, after step 3)
 
 | Window | Do | Say |
@@ -100,7 +104,7 @@ If a case is held by someone, only they or an administrator can act on it; anyon
 |---|---|---|
 | Logged out (a private window) | Open `/verify` (the login page links to it). Search *ABC*, open the institution. | "A student or parent can check an approval without an account. They see the name, AICTE ID, place, programme, year and the date. Nothing else: no findings, no documents, no names of reviewers. Only institutions with an approved application appear." |
 | Logged out | **Track an application**: the reference from the case file (for example `EoA/2026-27/2944A6`) and `1-DEMO-0001`. Then try a wrong ID. | "An applicant sees only the step reached. A wrong pair gets the same answer as an unknown case, so references can't be guessed. The page says it is demonstration data." |
-| Admin | **Reports**: filter by state, download **Applications (CSV)**, open it. Scroll to the **Audit log** and find the `report exported` event. | "Exports are spreadsheets that can't run formulas, and every export is itself in the audit trail with who took it and how many rows. The state filter is how another regional office would start." |
+| Admin | **Reports**: filter by region or state, download **Applications (CSV)**, open it. Scroll to the **Audit log** and find the `report exported` event. | "Exports are spreadsheets that can't run formulas, and every export is itself in the audit trail with who took it and how many rows. The state filter is how another regional office would start." |
 
 ### Optional: notifications, the journey and the next action (~3 min)
 
