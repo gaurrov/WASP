@@ -130,6 +130,7 @@ the demo accounts. The password for all of them is `wasp1234`.
 | Reviewer (second) | reviewer2@wasp.dev | The same, so cases have someone else to be assigned to |
 | Committee officer | committee@wasp.dev | The queue of cases at an EVC or SAC/SHC stage; read-only findings; advance their own stage. Never reviews findings, clarifies, approves or rejects |
 | Administrator | admin@wasp.dev | Everything a reviewer can, plus change a case's route, load handbooks and verify rules |
+| Administrator (second) | admin2@wasp.dev | The same. Approves a change proposed by admin@wasp.dev, since a proposer cannot approve their own |
 
 To try the full story with prepared documents:
 
@@ -223,7 +224,7 @@ not visible is a **404** (not 403) so existence isn't leaked.
 | `applications.py` | application types, create/list/detail, document upload/replace/delete, submit/resubmit |
 | `documents.py` | extracted facts and page geometry, original file, rendered page PNGs, re-extraction |
 | `findings.py` | findings with evidence, citations and latest review; re-evaluate |
-| `regulatory.py` | handbook sources (upload, re-ingest), hybrid search, rules list, clause candidates, rule verification |
+| `regulatory.py` | handbook sources (upload, re-ingest), hybrid search, rules list, clause candidates, rule verification, maker-checker rule changes (propose, approve, reject, simulate) |
 | `workflow.py` | case status and audit timeline, finding review, clarification request, stage advance/revert, approve/reject |
 | `routing.py` | route preview, routing rules list, admin route override |
 | `queues.py` | role-specific queues, claim / assign / unassign, staff picker |
@@ -239,7 +240,7 @@ not visible is a **404** (not 403) so existence isn't leaked.
 |---|---|
 | `identity.py` | `institutions` (tenants), `users` (role, optional institution) |
 | `application.py` | `applications` (declared values, status, `routing` record, `assigned_to_id`, clarification, decision), `documents` (versions, extraction results, page geometry), `extracted_facts` (value, raw text, confidence, page, bbox) |
-| `regulatory.py` | `regulatory_sources` (edition, effective dates, ingest status), `regulatory_chunks` (clause text, `vector(384)` embedding, generated `tsvector`), `compliance_rules` (versioned definitions + verification state) |
+| `regulatory.py` | `regulatory_sources` (edition, effective dates, ingest status), `regulatory_chunks` (clause text, `vector(384)` embedding, generated `tsvector`), `compliance_rules` (versioned definitions, verification state, and app-authored change proposals with their decision) |
 | `compliance.py` | `findings` (status, evidence fact ids, citation chunk ids, `is_current`), `review_decisions`, `alerts` (used from M5), `workflow_events` (audit log) |
 | `enums.py` | All status enums, stored as VARCHAR so adding a value needs no migration |
 
@@ -276,7 +277,7 @@ not visible is a **404** (not 403) so existence isn't leaked.
 | `rules.yaml` | The rule set. **Internal** rules (data consistency) start approved; **regulatory** rules start as *draft* with a `norm_note` explaining where the numbers came from. |
 | `evaluators.py` | One pure function per rule type: `(EvalContext, params) → Result`. Missing evidence returns `unable_to_determine`, never `pass`. |
 | `context.py` | `EvalContext` (documents, facts, helpers) and `Result` (status, reason, evidence, `decisive` evidence) |
-| `engine.py` | `sync_rules()` (yaml → DB, never un-verifies a rule), `evaluate()` (all rules or a subset), low-confidence guard, citation lookup |
+| `engine.py` | `sync_rules()` (yaml → DB, never un-verifies a rule, refuses a YAML version that clashes with an app-authored one), `build_context()` and `run_rule()` (shared by `evaluate()` and the simulator), `check_params()`, low-confidence guard, citation lookup, version pinning per case (a forced re-run keeps each case on its version; new versions apply to new cases) |
 
 Current rules: `DOC-REQ-001` required documents · `DOC-TYPE-001` declared vs detected type ·
 `FAC-DECL-001` declared vs listed faculty · `FAC-QUAL-001` faculty ↔ certificate matching (fuzzy

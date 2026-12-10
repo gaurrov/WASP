@@ -389,7 +389,7 @@ export const reevaluate = (applicationId: string) =>
 
 // --- Rules and regulatory sources -------------------------------------------------------
 
-export type RuleStatus = "draft" | "reviewed" | "approved" | "retired";
+export type RuleStatus = "draft" | "reviewed" | "approved" | "retired" | "proposed" | "rejected";
 
 export interface Rule {
   id: string;
@@ -406,6 +406,39 @@ export interface Rule {
   source_id: string | null;
   source_section: string | null;
   source_page: number | null;
+  based_on_id: string | null;
+  proposed_by: string | null;
+  proposed_at: string | null;
+  change_reason: string | null;
+  decided_by: string | null;
+  decided_at: string | null;
+  decision_reason: string | null;
+}
+
+export interface RuleProposal {
+  title?: string;
+  severity?: Severity;
+  norm_note?: string;
+  params?: Record<string, unknown>;
+  reason: string;
+}
+
+export interface SimulatedCase {
+  application_id: string;
+  application_type: string;
+  academic_year: string;
+  base_status: FindingStatus;
+  draft_status: FindingStatus;
+  base_reason: string;
+  draft_reason: string;
+}
+
+export interface Simulation {
+  base_version: number;
+  proposed_version: number;
+  transitions: Record<string, number>;
+  truncated: boolean;
+  cases: SimulatedCase[];
 }
 
 export interface RegulatorySource {
@@ -440,6 +473,13 @@ export const fetchRuleCandidates = (ruleId: string) =>
   api<SearchHit[]>(`/rules/${ruleId}/candidates`);
 export const verifyRule = (ruleId: string, chunkId: string) =>
   apiJson<Rule>(`/rules/${ruleId}/verify`, "POST", { chunk_id: chunkId });
+export const proposeRule = (ruleCode: string, body: RuleProposal) =>
+  apiJson<Rule>(`/rules/${ruleCode}/proposals`, "POST", body);
+export const approveRule = (ruleId: string, reason: string) =>
+  apiJson<Rule>(`/rules/${ruleId}/approve`, "POST", { reason });
+export const rejectRule = (ruleId: string, reason: string) =>
+  apiJson<Rule>(`/rules/${ruleId}/reject`, "POST", { reason });
+export const simulateRule = (ruleId: string) => api<Simulation>(`/rules/${ruleId}/simulate`);
 
 export const fetchSources = () => api<RegulatorySource[]>("/regulatory/sources");
 export const searchRegulations = (q: string) =>

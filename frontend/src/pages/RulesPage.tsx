@@ -1,21 +1,80 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useState, type FormEvent } from "react";
 import { Link } from "react-router";
-import { fetchRuleCandidates, fetchRules, humanize, verifyRule, type Rule } from "../applications";
+import {
+  approveRule,
+  fetchRuleCandidates,
+  fetchRules,
+  humanize,
+  proposeRule,
+  rejectRule,
+  simulateRule,
+  verifyRule,
+  type Rule,
+  type RuleProposal,
+  type Severity,
+  type Simulation,
+} from "../applications";
 import { useAuth } from "../auth";
 import Layout from "../components/Layout";
-import { Button, PageHeader, Panel, Pill } from "../components/ui";
+import {
+  Button,
+  ErrorText,
+  Field,
+  PageHeader,
+  Panel,
+  Pill,
+  formatDateTime,
+  inputClass,
+  textareaClass,
+} from "../components/ui";
+
+const LIVE = ["draft", "reviewed", "approved"];
+const SEVERITIES: Severity[] = ["info", "low", "medium", "high", "critical"];
 
 function formatParam(value: unknown): string {
   if (Array.isArray(value)) return value.join(" : ");
   return String(value);
 }
 
+/** One family per rule code: its versions, newest first, and the newest live one. */
+function familiesOf(rules: Rule[]) {
+  const codes = [...new Set(rules.map((r) => r.rule_code))];
+  return codes.map((code) => {
+    const versions = rules
+      .filter((r) => r.rule_code === code)
+      .sort((a, b) => b.version - a.version);
+    return { versions, current: versions.find((r) => LIVE.includes(r.status)) };
+  });
+}
+
+/** Changed fields of a proposal, as [label, old, new] rows. */
+function diffOf(base: Rule | undefined, change: Rule): [string, string, string][] {
+  if (!base) return [];
+  const rows: [string, string, string][] = [];
+  for (const key of ["title", "severity", "norm_note"] as const) {
+    if (base[key] !== change[key]) {
+      rows.push([humanize(key), String(base[key] ?? "—"), String(change[key] ?? "—")]);
+    }
+  }
+  for (const key of Object.keys(change.params)) {
+    const before = JSON.stringify(base.params[key]);
+    const after = JSON.stringify(change.params[key]);
+    if (before !== after) {
+      rows.push([humanize(key), formatParam(base.params[key]), formatParam(change.params[key])]);
+    }
+  }
+  return rows;
+}
+
 export default function RulesPage() {
   const { data: rules = [] } = useQuery({ queryKey: ["rules"], queryFn: fetchRules });
-  const regulatory = rules.filter((r) => !r.internal);
-  const internal = rules.filter((r) => r.internal);
-  const unverified = regulatory.filter((r) => r.status !== "approved").length;
+  const families = familiesOf(rules);
+  const current = families.flatMap((f) => (f.current ? [{ ...f, current: f.current }] : []));
+  const regulatory = current.filter((f) => !f.current.internal);
+  const internal = current.filter((f) => f.current.internal);
+  const unverified = regulatory.filter((f) => f.current.status !== "approved").length;
+  const pending = rules.filter((r) => r.status === "proposed");
 
   return (
     <Layout>
@@ -25,6 +84,20 @@ export default function RulesPage() {
       />
 
       <div className="space-y-8">
+        {pending.length > 0 && (
+          <Panel title="Changes awaiting approval">
+            <ul className="divide-y">
+              {pending.map((change) => (
+                <PendingChange
+                  key={change.id}
+                  change={change}
+                  base={rules.find((r) => r.id === change.based_on_id)}
+                />
+              ))}
+            </ul>
+          </Panel>
+        )}
+
         <Panel
           title="AICTE norms"
           actions={
@@ -36,8 +109,8 @@ export default function RulesPage() {
           }
         >
           <ul className="divide-y">
-            {regulatory.map((rule) => (
-              <RuleRow key={rule.id} rule={rule} />
+            {regulatory.map((f) => (
+              <RuleRow key={f.current.id} rule={f.current} versions={f.versions} />
             ))}
           </ul>
         </Panel>
@@ -48,23 +121,27 @@ export default function RulesPage() {
             against each other), so they need no regulatory citation.
           </p>
           <ul className="divide-y">
-            {internal.map((rule) => (
-              <RuleRow key={rule.id} rule={rule} />
+            {internal.map((f) => (
+              <RuleRow key={f.current.id} rule={f.current} versions={f.versions} />
             ))}
           </ul>
         </Panel>
       </div>
 
       <p className="mt-6 text-sm text-muted">
-        Rules are defined in <code className="rounded bg-sheet px-1 py-0.5">backend/app/rules/rules.yaml</code>. To
-        change a norm, add a new rule version there rather than editing the old one.
+        The baseline is defined in{" "}
+        <code className="rounded bg-sheet px-1 py-0.5">backend/app/rules/rules.yaml</code>. An
+        administrator can propose a change here, and a second administrator approves it; every
+        version stays on record.
       </p>
     </Layout>
   );
 }
 
-function RuleRow({ rule }: { rule: Rule }) {
+function RuleRow({ rule, versions }: { rule: Rule; versions: Rule[] }) {
+  const { user } = useAuth();
   const [open, setOpen] = useState(false);
+  const [proposing, setProposing] = useState(false);
   const params = Object.entries(rule.params).filter(([k]) => k !== "label");
 
   return (
@@ -99,14 +176,317 @@ function RuleRow({ rule }: { rule: Rule }) {
           )}
           {rule.norm_note && <p className="mt-2 max-w-3xl text-sm text-ink/80">{rule.norm_note}</p>}
         </div>
-        {!rule.internal && (
-          <Button size="sm" onClick={() => setOpen(!open)} aria-expanded={open}>
-            {open ? "Close" : "Find clause"}
-          </Button>
-        )}
+        <div className="flex flex-wrap gap-2">
+          {user?.role === "admin" && (
+            <Button size="sm" onClick={() => setProposing(!proposing)} aria-expanded={proposing}>
+              {proposing ? "Close" : "Propose a change"}
+            </Button>
+          )}
+          {!rule.internal && (
+            <Button size="sm" onClick={() => setOpen(!open)} aria-expanded={open}>
+              {open ? "Close" : "Find clause"}
+            </Button>
+          )}
+        </div>
       </div>
       {open && <Candidates rule={rule} />}
+      {proposing && <ProposeForm rule={rule} onDone={() => setProposing(false)} />}
+      {versions.length > 1 && <History rule={rule} versions={versions} />}
     </li>
+  );
+}
+
+function versionState(v: Rule, current: Rule): string {
+  if (v.status === "proposed") return "Awaiting approval";
+  if (v.status === "rejected") return `Rejected: ${v.decision_reason ?? "no reason given"}`;
+  return v.id === current.id ? "Live" : "Superseded";
+}
+
+function History({ rule, versions }: { rule: Rule; versions: Rule[] }) {
+  return (
+    <details className="mt-4 text-sm">
+      <summary className="cursor-pointer font-bold text-link underline underline-offset-2">
+        Version history
+      </summary>
+      <ul className="mt-2 divide-y rounded-[var(--radius-control)] border">
+        {versions.map((v) => (
+          <li key={v.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2.5">
+            <span className="font-bold">Version {v.version}</span>
+            <span className="text-muted">{versionState(v, rule)}</span>
+            {v.change_reason && <span className="text-muted">Reason: {v.change_reason}</span>}
+            {v.decided_at && (
+              <span className="text-faint">Decided {formatDateTime(v.decided_at)}</span>
+            )}
+          </li>
+        ))}
+      </ul>
+    </details>
+  );
+}
+
+function ProposeForm({ rule, onDone }: { rule: Rule; onDone: () => void }) {
+  const queryClient = useQueryClient();
+  const [title, setTitle] = useState(rule.title);
+  const [severity, setSeverity] = useState<Severity>(rule.severity);
+  const [normNote, setNormNote] = useState(rule.norm_note ?? "");
+  const [values, setValues] = useState<Record<string, string>>(() =>
+    Object.fromEntries(
+      Object.entries(rule.params).map(([k, v]) => [
+        k,
+        typeof v === "number" ? String(v) : JSON.stringify(v),
+      ]),
+    ),
+  );
+  const [reason, setReason] = useState("");
+  const [parseError, setParseError] = useState<string | null>(null);
+
+  const propose = useMutation({
+    mutationFn: (body: RuleProposal) => proposeRule(rule.rule_code, body),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["rules"] });
+      onDone();
+    },
+  });
+
+  function submit(e: FormEvent) {
+    e.preventDefault();
+    const params: Record<string, unknown> = {};
+    try {
+      for (const [k, v] of Object.entries(values)) {
+        if (typeof rule.params[k] === "number") {
+          const n = Number(v);
+          if (v.trim() === "" || !Number.isFinite(n)) {
+            setParseError(`Enter a finite number for ${humanize(k)}.`);
+            return;
+          }
+          params[k] = n;
+        } else {
+          params[k] = JSON.parse(v);
+        }
+      }
+    } catch {
+      setParseError("Enter valid JSON for the list and nested values.");
+      return;
+    }
+    setParseError(null);
+    propose.mutate({ title, severity, norm_note: normNote, params, reason });
+  }
+
+  const error = parseError ?? (propose.error ? propose.error.message : null);
+
+  return (
+    <form onSubmit={submit} className="mt-4 grid gap-4 rounded-[var(--radius-control)] border bg-paper/60 p-4">
+      <p className="text-sm text-muted">
+        A change takes effect only after a second administrator approves it. Existing cases keep
+        the version they were checked under.
+      </p>
+      <Field label="Title">
+        <input className={inputClass} value={title} onChange={(e) => setTitle(e.target.value)} />
+      </Field>
+      <Field label="Severity">
+        <select
+          className={inputClass}
+          value={severity}
+          onChange={(e) => setSeverity(e.target.value as Severity)}
+        >
+          {SEVERITIES.map((s) => (
+            <option key={s} value={s}>
+              {humanize(s)}
+            </option>
+          ))}
+        </select>
+      </Field>
+      <Field label="Norm note">
+        <textarea
+          className={textareaClass}
+          value={normNote}
+          onChange={(e) => setNormNote(e.target.value)}
+        />
+      </Field>
+      {Object.keys(values).map((k) => (
+        <Field key={k} label={humanize(k)}>
+          {typeof rule.params[k] === "number" ? (
+            <input
+              className={inputClass}
+              type="number"
+              min={0}
+              value={values[k]}
+              onChange={(e) => setValues({ ...values, [k]: e.target.value })}
+            />
+          ) : (
+            <textarea
+              className={textareaClass}
+              value={values[k]}
+              onChange={(e) => setValues({ ...values, [k]: e.target.value })}
+            />
+          )}
+        </Field>
+      ))}
+      <Field label="Reason" hint="At least 10 characters. The second administrator reads this.">
+        <textarea
+          className={textareaClass}
+          value={reason}
+          onChange={(e) => setReason(e.target.value)}
+          required
+          minLength={10}
+        />
+      </Field>
+      {error && <ErrorText>{error}</ErrorText>}
+      <div>
+        <Button type="submit" disabled={propose.isPending || reason.trim().length < 10}>
+          Propose change
+        </Button>
+      </div>
+    </form>
+  );
+}
+
+function PendingChange({ change, base }: { change: Rule; base: Rule | undefined }) {
+  const { user } = useAuth();
+  const queryClient = useQueryClient();
+  const [reason, setReason] = useState("");
+  const [result, setResult] = useState<Simulation | null>(null);
+  const isProposer = user?.id === change.proposed_by;
+  const refresh = () => queryClient.invalidateQueries({ queryKey: ["rules"] });
+
+  const simulate = useMutation({ mutationFn: () => simulateRule(change.id), onSuccess: setResult });
+  const approve = useMutation({ mutationFn: () => approveRule(change.id, reason), onSuccess: refresh });
+  const reject = useMutation({ mutationFn: () => rejectRule(change.id, reason), onSuccess: refresh });
+  const error = approve.error ?? reject.error ?? simulate.error;
+  const diff = diffOf(base, change);
+
+  return (
+    <li className="px-5 py-4">
+      <div className="flex flex-wrap items-center gap-2.5">
+        <h3 className="font-bold">{change.title}</h3>
+        <Pill tone="info">
+          {change.rule_code}, version {change.version}
+        </Pill>
+      </div>
+      <p className="mt-0.5 text-sm text-faint">
+        {isProposer ? "Proposed by you" : "Proposed by another administrator"}
+        {change.proposed_at && `, ${formatDateTime(change.proposed_at)}`}
+      </p>
+      {change.change_reason && <p className="mt-2 text-sm text-ink/80">{change.change_reason}</p>}
+      {diff.length > 0 && (
+        <table className="mt-3 w-full text-sm">
+          <tbody>
+            {diff.map(([label, before, after]) => (
+              <tr key={label} className="border-t">
+                <th className="py-1.5 pr-4 text-left font-medium text-muted">{label}</th>
+                <td className="py-1.5 pr-4">{before}</td>
+                <td className="py-1.5 font-bold">→ {after}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+
+      <div className="mt-4 flex flex-wrap gap-2">
+        <Button size="sm" onClick={() => simulate.mutate()} disabled={simulate.isPending}>
+          Simulate
+        </Button>
+      </div>
+      {result && <SimulationResult result={result} />}
+
+      {isProposer ? (
+        <div className="mt-4 grid gap-3">
+          <p className="text-sm text-muted">
+            Another administrator must approve this. You can withdraw it instead.
+          </p>
+          <Field label="Reason for withdrawing">
+            <textarea
+              className={textareaClass}
+              value={reason}
+              onChange={(e) => setReason(e.target.value)}
+            />
+          </Field>
+          <div>
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => reject.mutate()}
+              disabled={reason.trim().length < 3 || reject.isPending}
+            >
+              Withdraw
+            </Button>
+          </div>
+        </div>
+      ) : (
+        <div className="mt-4 grid gap-3">
+          <Field label="Reason">
+            <textarea
+              className={textareaClass}
+              value={reason}
+              onChange={(e) => setReason(e.target.value)}
+            />
+          </Field>
+          <div className="flex flex-wrap gap-2">
+            <Button
+              variant="approve"
+              onClick={() => approve.mutate()}
+              disabled={reason.trim().length < 3 || approve.isPending}
+            >
+              Approve change
+            </Button>
+            <Button
+              variant="secondary"
+              onClick={() => reject.mutate()}
+              disabled={reason.trim().length < 3 || reject.isPending}
+            >
+              Reject
+            </Button>
+          </div>
+        </div>
+      )}
+      {error && (
+        <div className="mt-3">
+          <ErrorText>{error.message}</ErrorText>
+        </div>
+      )}
+    </li>
+  );
+}
+
+function SimulationResult({ result }: { result: Simulation }) {
+  const transitions = Object.entries(result.transitions);
+  return (
+    <div className="mt-4 rounded-[var(--radius-control)] border bg-paper/60 p-4 text-sm">
+      <p className="font-bold">
+        {transitions.length === 0
+          ? "No cases to compare yet."
+          : transitions.map(([k, n]) => `${k.replace("->", " → ")}: ${n}`).join(", ")}
+      </p>
+      <p className="mt-1 text-muted">
+        Cases already evaluated keep the version they were checked under; this shows what the
+        change does to cases like them.
+      </p>
+      {result.truncated && <p className="mt-2 text-muted">Showing the first 500 cases.</p>}
+      {result.cases.length > 0 && (
+        <table className="mt-3 w-full">
+          <thead className="text-left text-muted">
+            <tr>
+              <th className="py-1 pr-4 font-medium">Case</th>
+              <th className="py-1 pr-4 font-medium">Status</th>
+              <th className="py-1 font-medium">Reason</th>
+            </tr>
+          </thead>
+          <tbody>
+            {result.cases.map((c) => (
+              <tr key={c.application_id} className="border-t align-top">
+                <td className="py-1.5 pr-4">
+                  {humanize(c.application_type)}, {c.academic_year}
+                </td>
+                <td className="py-1.5 pr-4 whitespace-nowrap">
+                  {humanize(c.base_status)} → {humanize(c.draft_status)}
+                </td>
+                <td className="py-1.5">{c.draft_reason}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </div>
   );
 }
 
@@ -138,7 +518,7 @@ function Candidates({ rule }: { rule: Rule }) {
     <div className="mt-4 space-y-3">
       <p className="text-sm text-muted">
         Verify only a passage that states the norm above. If the handbook says something different,
-        add a new rule version instead.
+        propose a new rule version instead.
       </p>
       {hits.map((h) => (
         <div key={h.chunk_id} className="rounded-[var(--radius-control)] border bg-paper/60 p-4">

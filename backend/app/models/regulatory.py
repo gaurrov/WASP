@@ -1,9 +1,19 @@
 import uuid
-from datetime import date
+from datetime import date, datetime
 from typing import Any
 
 from pgvector.sqlalchemy import Vector
-from sqlalchemy import Computed, Date, ForeignKey, Index, Integer, String, Text, UniqueConstraint
+from sqlalchemy import (
+    Computed,
+    Date,
+    DateTime,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+)
 from sqlalchemy.dialects.postgresql import JSONB, TSVECTOR
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -94,3 +104,18 @@ class ComplianceRule(IdMixin, TimestampMixin, Base):
     status: Mapped[RuleStatus] = mapped_column(str_enum(RuleStatus), default=RuleStatus.DRAFT)
     effective_from: Mapped[date | None] = mapped_column(Date)
     effective_to: Mapped[date | None] = mapped_column(Date)
+    # Maker-checker: app-authored versions point at the version they change. proposed_by is
+    # NULL for rows loaded from rules.yaml.
+    based_on_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("compliance_rules.id", name="fk_compliance_rules_based_on_id")
+    )
+    proposed_by: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", name="fk_compliance_rules_proposed_by_id_users")
+    )
+    proposed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    change_reason: Mapped[str | None] = mapped_column(Text)
+    decided_by: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", name="fk_compliance_rules_decided_by_id_users")
+    )
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    decision_reason: Mapped[str | None] = mapped_column(Text)

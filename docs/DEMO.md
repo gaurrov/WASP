@@ -145,6 +145,14 @@ about 8 seconds). It resets before each run and leaves the last run's data in pl
 | Terminal | `docker compose exec backend python -m app.demo tamper`, then **Verify integrity** again: *Broken at event N*. | "Editing one line in the database is caught at that exact event." |
 | Terminal | `docker compose exec backend python -m app.demo tamper --undo`, then verify: *Intact* again. | |
 
+### Optional: maker-checker rule change (~1 min)
+
+| Window | Do | Say |
+|---|---|---|
+| Admin (`admin@wasp.dev`) | On **Compliance rules**, press **Propose a change** on FAC-RATIO-001, set max students per faculty to 25, give a reason, submit. Press **Simulate**: the demo case moves fail → pass. | "The change is a proposal. It runs against the same case before anyone approves it." |
+| Admin (`admin@wasp.dev`) | The approve buttons are hidden for the proposer, and the API refuses a direct approval with 403. Press **Withdraw** only if the change is wrong. | "The person who proposed a change cannot approve it." |
+| Second admin (`admin2@wasp.dev`) | Approve with a reason. Version 2 is live; version 1 shows as superseded in the history. | "Cases already checked keep version 1." |
+
 ## 4. If something goes wrong
 
 | Problem | Recovery (in the backend container) |
