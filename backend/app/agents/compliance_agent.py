@@ -38,6 +38,7 @@ def summarize_case_findings(findings: list[dict[str, Any]]) -> str:
         ),
         user_prompt="Findings:\n" + "\n".join(lines),
         fallback=fallback,
+        task="reviewer_brief",
     )
 
 
@@ -64,4 +65,5 @@ def draft_clarification_notice(institution_name: str, findings: list[dict[str, A
         ),
         user_prompt=f"Institution: {institution_name}\nDeficiencies:\n" + "\n".join(lines),
         fallback=fallback,
+        task="clarification_notice",
     )

@@ -9,6 +9,9 @@ x-backend-env: &backend-env
   # Tesseract's own threading on top of that oversubscribes the CPU.
   OMP_THREAD_LIMIT: "1"
   WASP_JWT_SECRET: ${WASP_JWT_SECRET:-dev-only-insecure-secret-change-me-0000}
+  # Optional cloud LLM keys, read from the git-ignored .env. Empty means fallback text only.
+  WASP_GEMINI_API_KEY: ${WASP_GEMINI_API_KEY:-}
+  WASP_XAI_API_KEY: ${WASP_XAI_API_KEY:-}
 
 services:
   db:

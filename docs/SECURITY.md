@@ -159,6 +159,11 @@ Points that are easy to get wrong:
 - `WASP_JWT_SECRET` signs every session token. The default is a development value. **Set a random
   secret of at least 32 bytes outside dev.** Nothing stops the app from starting with the default.
 - S3 credentials (`WASP_S3_*`) and SMTP credentials (`WASP_SMTP_*`) are read from the environment.
+- LLM keys (`WASP_GEMINI_API_KEY`, `WASP_XAI_API_KEY`) go in the git-ignored root `.env`, which
+  Docker Compose passes to the backend. The key is sent in a request header, never in a URL, and
+  neither keys nor prompts are logged. **With a key set, the reviewer brief and clarification
+  draft send the open findings and the institution's name to that provider.** With no keys,
+  nothing leaves the machine.
   The SeaweedFS file in `infra/` holds development credentials only.
 - Dev-only behaviour is gated by `WASP_ENV=dev`: simulated-date scans (`as_of`), the dev mailbox
   outage switch, the early delivery attempt, and the demo commands `reset`, `load`, `spread`,

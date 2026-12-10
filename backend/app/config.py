@@ -78,6 +78,21 @@ class Settings(BaseSettings):
     llm_model_id: str = ""
     llm_max_new_tokens: int = 220
 
+    # Cloud models, tried before the local one. A provider with no key is skipped, so with no
+    # keys at all nothing leaves the machine. Lists are "provider:model" in order of preference;
+    # check the model ids against each provider's current list before relying on them.
+    gemini_api_key: str = ""
+    xai_api_key: str = ""  # Grok
+    llm_light_models: str = "gemini:gemini-2.5-flash-lite,xai:grok-3-mini"
+    llm_heavy_models: str = "gemini:gemini-2.5-pro,xai:grok-4"
+    # Cost routing: a task is heavy only past these sizes; everything else uses the light tier.
+    llm_heavy_tasks: list[str] = ["reviewer_brief"]
+    llm_heavy_min_items: int = 6
+    llm_heavy_min_chars: int = 2000
+    llm_light_max_tokens: int = 400
+    llm_heavy_max_tokens: int = 1500
+    llm_timeout_seconds: float = 20
+
     # Government integrations. "mock" is offline and deterministic. "sandbox" and "production" have
     # no real client yet: they raise "not configured" (no base URL and key) or "pending onboarding".
     nsws_mode: Literal["mock", "sandbox", "production"] = "mock"
