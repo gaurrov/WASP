@@ -54,6 +54,7 @@ def reset() -> None:
             "DELETE FROM notification_deliveries",
             "DELETE FROM notifications",
             "DELETE FROM case_milestones",
+            "DELETE FROM undertakings",
             "DELETE FROM review_decisions",
             "DELETE FROM alerts",
             "DELETE FROM findings",

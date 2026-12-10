@@ -26,6 +26,7 @@ from app.models import (
     Document,
     Institution,
     NotificationDelivery,
+    Undertaking,
     User,
     WorkflowEvent,
 )
@@ -40,6 +41,7 @@ from app.models.enums import (
 from app.public import case_reference
 from app.queues import DECIDED, committee_visibility, owner_of, waiting_since_map
 from app.regions import in_region, in_state
+from app.undertakings import state as undertaking_state
 
 BOM = "﻿"
 # A spreadsheet reads a cell that starts with one of these as a formula (CSV injection).
@@ -433,3 +435,47 @@ def lease_rows(db: Session, user: User, filters: Filters) -> list[dict[str, Any]
         )
     rows.sort(key=lambda r: (r["days_remaining"] is not None, r["days_remaining"] or 0))
     return rows
+
+
+UNDERTAKING_COLUMNS = [
+    "reference",
+    "institution",
+    "aicte_id",
+    "condition",
+    "category",
+    "severity",
+    "state",
+    "due",
+    "submitted",
+    "reviewed",
+    "note",
+]
+
+
+def undertaking_rows(db: Session, user: User, filters: Filters) -> list[list[Any]]:
+    """Conditions of approval on the cases the user may see, in case order."""
+    query = (
+        case_query(user, filters)
+        .join(Undertaking, Undertaking.application_id == Application.id)
+        .add_columns(Undertaking)
+        .where(Application.status == ApplicationStatus.APPROVED)
+        .order_by(Application.created_at, Application.id, Undertaking.position)
+        .limit(MAX_ROWS)
+    )
+    now = datetime.now(UTC)
+    return [
+        [
+            case_reference(application),
+            institution.name,
+            institution.aicte_id,
+            u.text,
+            u.category,
+            u.severity.value,
+            undertaking_state(u, now),
+            u.due_at.date(),
+            u.submitted_at.date() if u.submitted_at else None,
+            u.reviewed_at.date() if u.reviewed_at else None,
+            u.review_note,
+        ]
+        for application, institution, u in db.execute(query)
+    ]

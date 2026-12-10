@@ -234,8 +234,17 @@ def panel_invited(
     )
 
 
-def decision_made(db: Session, application: Application, decision: str, reason: str, at: str):
+def decision_made(
+    db: Session,
+    application: Application,
+    decision: str,
+    reason: str,
+    at: str,
+    conditions: int = 0,
+):
     approved = decision == "approve"
+    if conditions:
+        reason = f"{reason} Approved with {conditions} condition(s); see the case page."
     return notify(
         db,
         "application_decided",
@@ -265,3 +274,21 @@ def appeal_decided(db: Session, application: Application, outcome: str, reason: 
 def respond_by(application: Application) -> datetime:
     days = get_settings().clarification_response_days
     return datetime.fromisoformat(application.clarification["requested_at"]) + timedelta(days=days)
+
+
+def undertaking_reviewed(
+    db: Session, application: Application, text: str, outcome: str, note: str, token: str
+):
+    """A condition of approval was accepted, sent back or waived. The condition's own text is
+    shown to the institution, which was the one who agreed to it."""
+    verb = {"accept": "accepted", "reject": "sent back", "waive": "waived"}[outcome]
+    return notify(
+        db,
+        "undertaking_reviewed",
+        institution_users(db, application),
+        title=f"A condition of approval was {verb}",
+        body=f"{text}\n\nNote: {note}" if note else text,
+        link=case_link(application),
+        application=application,
+        dedupe_key=f"undertaking:{application.id}:{token}",
+    )

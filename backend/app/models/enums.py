@@ -105,6 +105,13 @@ class MilestoneStatus(StrEnum):
     VOIDED = "voided"
 
 
+class UndertakingStatus(StrEnum):
+    OPEN = "open"
+    SUBMITTED = "submitted"
+    ACCEPTED = "accepted"
+    WAIVED = "waived"
+
+
 class Recommendation(StrEnum):
     """An EVC or committee recommendation. Advisory: it never changes an application's status."""
 

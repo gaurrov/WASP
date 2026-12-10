@@ -134,6 +134,9 @@ as done before the day it was booked for; if you book a later day, use **Resched
 | Committee officer | **Visit completed**, upload a PDF report, **Recommendation**, then **Advance**. | "Four milestones, each in the audit trail. The recommendation is advice only." |
 | Competent authority | Open the case, read the **EVC recommendation (advisory)**, approve. | "The decision is still a person's: the authority's, not the committee's or the reviewer's." |
 | Institution | **Notifications**: "Your application was approved". | "Told, and the email is in the dev mailbox." |
+| Competent authority | **Approve with conditions…**, prefilled from the committee's "supports with conditions" advice. Edit the text, due date and evidence type. | "The conditions are the authority's words, and the institution sees them. Approval is still a person's decision." |
+| Institution | Open **Conditions of approval** and upload the library list against the condition. | "Evidence is attached to the condition. The approval stands while it is reviewed." |
+| Reviewer | **Accept evidence**. | "The condition is closed and the case stays approved. Nothing was reopened." |
 | Logged out | `/verify`, search *ABC*. | "And the public can see the approval." |
 
 `python -m app.demo rehearse --times 3` runs both stories, asserting each step (the second adds
@@ -159,7 +162,7 @@ about 8 seconds). It resets before each run and leaves the last run's data in pl
 
 | Problem | Recovery (in the backend container) |
 |---|---|
-| A step misbehaves | `python -m app.demo load --stage <next stage>` and continue from there. Stages: `draft`, `submitted`, `clarification`, `resubmitted`, `approved`, `renewed`. For the committee story: `load --story committee --stage <intake, scrutiny, claimed, visit_booked, milestones, advanced, approved, public>`. |
+| A step misbehaves | `python -m app.demo load --stage <next stage>` and continue from there. Stages: `draft`, `submitted`, `clarification`, `resubmitted`, `approved`, `renewed`. For the committee story: `load --story committee --stage <intake, scrutiny, claimed, visit_booked, milestones, advanced, approved, undertaking, public>`. |
 | Not sure what's down | `python -m app.demo preflight` |
 | Documents stuck "extracting…" | `docker compose restart worker` (tasks are redelivered safely) |
 | Browser shows stale state | Refresh; the API is the source of truth |

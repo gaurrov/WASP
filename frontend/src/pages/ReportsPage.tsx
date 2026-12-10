@@ -181,6 +181,9 @@ function Downloads({ filters }: { filters: ReportFilters }) {
         <Button onClick={() => run("alerts.csv", "Alerts")} disabled={!!busy}>
           <Download size={15} aria-hidden /> Alerts (CSV)
         </Button>
+        <Button onClick={() => run("undertakings.csv", "Undertakings")} disabled={!!busy}>
+          <Download size={15} aria-hidden /> Undertakings (CSV)
+        </Button>
         <Button onClick={() => run("lease-risk.csv", "Land lease risk")} disabled={!!busy}>
           <Download size={15} aria-hidden /> Land lease risk (CSV)
         </Button>

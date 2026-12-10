@@ -5,6 +5,7 @@ export interface PublicApproval {
   programme: string | null;
   academic_year: string;
   approved_on: string | null;
+  with_conditions: boolean;
 }
 
 export interface PublicInstitution {

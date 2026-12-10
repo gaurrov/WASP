@@ -101,6 +101,7 @@ def test_the_response_models_are_an_allow_list_that_fails_on_new_fields():
         "programme",
         "academic_year",
         "approved_on",
+        "with_conditions",
     }
     assert set(PublicTrack.model_fields) == {
         "stage",
@@ -123,7 +124,13 @@ def test_an_approved_institution_is_listed_with_exactly_the_allow_listed_fields(
     assert item["name"] == "Abc College of Engineering" and item["aicte_id"] == inst.aicte_id
     assert (item["city"], item["state"]) == ("Chennai", "Tamil Nadu")
     (approval,) = item["approvals"]
-    assert set(approval) == {"application_type", "programme", "academic_year", "approved_on"}
+    assert set(approval) == {
+        "application_type",
+        "programme",
+        "academic_year",
+        "approved_on",
+        "with_conditions",
+    }
     assert approval["application_type"] == "Extension of approval"
     assert (
         approval["programme"] == "B.E. Computer Science" and approval["academic_year"] == "2026-27"

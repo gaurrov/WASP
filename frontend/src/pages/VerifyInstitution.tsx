@@ -50,6 +50,7 @@ export default function VerifyInstitution() {
               {data.institution.approvals.map((a, i) => (
                 <li key={i} className="px-5 py-4">
                   <p className="text-lg font-bold">{a.application_type}</p>
+                  {a.with_conditions && <p className="text-sm text-muted">Approved with conditions</p>}
                   <dl className="mt-1 grid grid-cols-[auto_1fr] gap-x-4 gap-y-0.5 text-sm">
                     {a.programme && (
                       <>

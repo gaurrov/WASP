@@ -16,8 +16,8 @@ from sqlalchemy.orm import Session
 from app.config import get_settings
 from app.lease import assess, lease_facts, rule_params
 from app.milestones import day_end, stage_milestones, template_for
-from app.models import Application, Document, ExtractedFact, WorkflowEvent
-from app.models.enums import ApplicationStatus, MilestoneStatus, Severity
+from app.models import Application, Document, ExtractedFact, Undertaking, WorkflowEvent
+from app.models.enums import ApplicationStatus, MilestoneStatus, Severity, UndertakingStatus
 
 # Applications whose obligations are monitored: under review, waiting, or approved.
 MONITORED = {
@@ -387,6 +387,70 @@ def evc_visit_upcoming(db: Session, app: Application, now: datetime) -> list[Obl
     ]
 
 
+def undertaking_due(db: Session, app: Application, now: datetime) -> list[Obligation]:
+    """Conditions of an approval: the institution's to evidence before the due date, the
+    authority's once it has passed, and a reviewer's while submitted evidence waits. Accepted or
+    waived conditions drop out, so their alerts resolve; a rejection reopens the institution's."""
+    if app.status != ApplicationStatus.APPROVED:
+        return []
+    notice = timedelta(days=get_settings().undertaking_notice_days)
+    review_days = timedelta(days=get_settings().review_sla_days)
+    obligations = []
+    for u in db.scalars(select(Undertaking).where(Undertaking.application_id == app.id)):
+        details = {"undertaking_id": str(u.id)}
+        if u.status == UndertakingStatus.OPEN and now >= u.due_at - notice:
+            overdue = now > u.due_at
+            obligations.append(
+                Obligation(
+                    dedup_key=f"undertaking:{u.id}",
+                    institution_id=app.institution_id,
+                    application_id=app.id,
+                    alert_type="undertaking_due",
+                    audience="institution",
+                    severity=Severity.HIGH if overdue else u.severity,
+                    title=(
+                        f"Condition overdue since {u.due_at:%d %b %Y}"
+                        if overdue
+                        else f"Condition due by {u.due_at:%d %b %Y}"
+                    ),
+                    message=u.text,
+                    due_at=u.due_at,
+                    details=details,
+                )
+            )
+            if overdue:
+                obligations.append(
+                    Obligation(
+                        dedup_key=f"undertaking-overdue:{u.id}",
+                        institution_id=app.institution_id,
+                        application_id=app.id,
+                        alert_type="undertaking_overdue",
+                        audience="authority",
+                        severity=Severity.HIGH,
+                        title=f"Condition overdue since {u.due_at:%d %b %Y}",
+                        message="The institution has not evidenced this condition of approval.",
+                        due_at=u.due_at,
+                        details=details,
+                    )
+                )
+        elif u.status == UndertakingStatus.SUBMITTED and u.submitted_at is not None:
+            obligations.append(
+                Obligation(
+                    dedup_key=f"undertaking-review:{u.id}:{u.submitted_at.isoformat()}",
+                    institution_id=app.institution_id,
+                    application_id=app.id,
+                    alert_type="undertaking_review",
+                    audience="reviewer",
+                    severity=Severity.MEDIUM,
+                    title="Evidence for a condition of approval is waiting for review",
+                    message="Accept it, or send it back with a note.",
+                    due_at=u.submitted_at + review_days,
+                    details=details,
+                )
+            )
+    return obligations
+
+
 DETECTORS = [
     certificate_expiry,
     lease_cliff,
@@ -396,6 +460,7 @@ DETECTORS = [
     committee_stage_sla,
     milestone_due,
     evc_visit_upcoming,
+    undertaking_due,
 ]
 
 

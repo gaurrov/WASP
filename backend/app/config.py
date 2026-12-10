@@ -40,6 +40,7 @@ class Settings(BaseSettings):
     evc_report_days: int = 7  # the visit report is due this long after the visit
     appeal_window_days: int = 30  # provisional, not an APH norm
     milestone_notice_days: int = 2  # alert the committee this many days before a milestone is due
+    undertaking_notice_days: int = 14  # provisional reminder window, not an APH norm
 
     # Notifications (outbox). The dev mailbox is the default channel and needs nothing; setting
     # smtp_host switches the email channel to SMTP.

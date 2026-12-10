@@ -17,6 +17,7 @@ from app.api import (
     regulatory,
     reports,
     routing,
+    undertakings,
     workflow,
 )
 from app.config import get_settings
@@ -47,3 +48,4 @@ app.include_router(notifications.router, prefix="/api")
 app.include_router(journey.router, prefix="/api")
 app.include_router(public.router, prefix="/api")
 app.include_router(reports.router, prefix="/api")
+app.include_router(undertakings.router, prefix="/api")

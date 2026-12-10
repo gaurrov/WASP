@@ -28,6 +28,7 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.types import interrupt
 from sqlalchemy import select
 
+from app import undertakings
 from app.audit import record_event
 from app.config import get_settings
 from app.db import SessionLocal
@@ -253,15 +254,28 @@ def finalize(state: CaseState) -> CaseState:
         actor = uuid.UUID(event["actor_id"])
         application.status = ApplicationStatus.APPROVED if approved else ApplicationStatus.REJECTED
         decided_at = datetime.now(UTC)
+        # The appeal window applies to rejections only.
+        appeal = (
+            {}
+            if approved
+            else {
+                "appeal_until": (
+                    decided_at + timedelta(days=get_settings().appeal_window_days)
+                ).isoformat()
+            }
+        )
         application.decision = {
             "decision": event["decision"],
             "reason": event["reason"],
             "decided_by": event["actor_id"],
             "decided_at": decided_at.isoformat(),
+            **appeal,
         }
-        if not approved:  # the appeal window; rejections made before it existed have no date
-            window = timedelta(days=get_settings().appeal_window_days)
-            application.decision["appeal_until"] = (decided_at + window).isoformat()
+        conds = event.get("conditions") or []
+        if conds:  # same transaction as the decision, so a case is never approved without them
+            ids = undertakings.create(db, application, conds, actor, decided_at)
+            # A new dict, so the JSONB change is tracked (in-place edits can be lost on flush).
+            application.decision = {**application.decision, "conditions": ids}
         clear_stale_assignment(db, application, actor)
         record_event(
             db,
@@ -275,10 +289,16 @@ def finalize(state: CaseState) -> CaseState:
             recommendation=advice["recommendation"] if advice else None,
             agrees_with_recommendation=bool(advice)
             and advice["recommendation"] == event["decision"],
+            conditions=len(conds),
         )
         ensure_stage_milestones(db, application, previous, actor)
         producers.decision_made(
-            db, application, event["decision"], event["reason"], decided_at.isoformat()
+            db,
+            application,
+            event["decision"],
+            event["reason"],
+            decided_at.isoformat(),
+            conditions=len(conds),
         )
         db.commit()
     return {}
@@ -383,6 +403,7 @@ def _committee_recommendation(
         return None
     return {
         "recommendation": COMMITTEE_VERDICT[row.data["value"]],
+        "value": row.data["value"],  # keeps "with conditions" so the authority can prefill
         "reason": row.data["rationale"],
         "by": str(row.completed_by) if row.completed_by else None,
         "at": row.completed_at.isoformat() if row.completed_at else None,
