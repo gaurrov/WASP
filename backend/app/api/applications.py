@@ -12,6 +12,7 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
+from app import fees
 from app.audit import record_event
 from app.auth import CurrentUser, require_roles
 from app.checklists import APPLICATION_TYPES
@@ -919,6 +920,7 @@ def submit_application(
         producers.resubmitted(db, application, asked_by, now)
     else:
         producers.submitted(db, application, now)
+        fees.raise_fee_due(db, application, user.id)  # first submission only
     db.commit()
     # Starts the case workflow, or resumes it where it waits for the institution.
     send_event(application.id, {"type": "resubmitted"} if resubmission else None)

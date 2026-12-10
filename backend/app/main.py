@@ -6,6 +6,7 @@ from app.api import (
     applications,
     auth,
     documents,
+    fees,
     findings,
     health,
     journey,
@@ -49,3 +50,4 @@ app.include_router(journey.router, prefix="/api")
 app.include_router(public.router, prefix="/api")
 app.include_router(reports.router, prefix="/api")
 app.include_router(undertakings.router, prefix="/api")
+app.include_router(fees.router, prefix="/api")

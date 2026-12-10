@@ -194,6 +194,7 @@ WASP/
 | `api/panels.py` + `models/panel.py` + `experts_seed.py` | Expert registry (admin CRUD, audited), suggest / confirm / drop-and-replace for a case in EVC review. Confirming books the visit through the milestone recorder and emails the experts (no login: `notify_email`). Experts are reference data and survive a demo reset | `/experts`, `/applications/{id}/panel/*` |
 | `journey.py` | Where a case is, who holds it, what happens next and by when, all computed from status, audit events, milestones, findings and documents (nothing stored twice): `next_action()` (phrased for the viewer; an institution never hears about staffing), `build_journey()`, `pending_tasks()` (overdue, due this week, later, waiting on others). Admins act only on cases they hold themselves | `next_action()`, `build_journey()`, `pending_tasks()` |
 | `undertakings.py` + `api/undertakings.py` | Conditions of approval: attached to an approval in the decision's own transaction (`create()`), evidenced by the institution against the condition, and accepted, sent back or waived by staff. Overdue is computed on read. Never changes an application's status | `create()`, `state()`, `/applications/{id}/undertakings` |
+| `fees.py` + `fees.yaml` + `api/fees.py` + `models/fees.py` | Illustrative fee and deposit ledger per case, in integer paise. Append-only (trigger), each line audited. Amounts are placeholders, not AICTE's fee schedule. Money never decides an application | `raise_fee_due()`, `hold_deposit()`, `append()`, `summary()`, `/applications/{id}/fees` |
 | `validity.py` | Certificate validity per current document. A missing, unparseable or low-confidence date is `unreadable`, never `valid` | `document_validity()` |
 | `public.py` + `ratelimit.py` | What the public may learn (allow-listed fields only, approved institutions only, coarse tracking stage) and the per-IP fixed-window rate limit (Redis, injectable store, fails open) | `search_institutions()`, `track()`, `public_rate_limit` |
 | `reports.py` + `regions.py` + `aicte_regions.yaml` | CSV exports (UTF-8 with BOM, fixed columns, cells starting with `=`, `+`, `-`, `@` get a leading quote), the summary behind the Reports page, and the state and region filters. Regions group states under the 8 AICTE regional offices; the mapping is provisional (`version` and `status` in the YAML) and any state no region covers shows as "Unmapped" | `csv_stream()`, `average_days_per_stage()`, `in_state()`, `in_region()`, `region_of()` |
@@ -575,7 +576,25 @@ Mock only - WASP has no access to NSWS, DigiLocker, eSign or Sandes. Sandbox and
 - **DigiLocker.** `POST /api/applications/{id}/documents/digilocker` fetches a synthetic `digilocker://mock/...` file and stores it through the normal upload checks. Its storage folder marks it as fetched, which a file upload cannot set.
 - **eSign.** The competent authority can sign an approved decision (`approval-order/esign`). The signature is an HMAC with a public demo key and never changes the status.
 - **Sandes.** An outbox channel that addresses the email.
+- **Payments.** The fee ledger's pay button charges a mock gateway (see below).
 - `GET /api/integrations/status` (admin) lists each adapter's mode and last audited call.
+
+## Fees and deposits (illustrative)
+
+**Every fee and deposit amount in this build is illustrative. They are placeholders, not AICTE's fee schedule, and must not be presented as one.** `backend/app/fees.yaml` prices each application type. Every entry carries a `norm_note`, and every screen shows the disclaimer.
+
+- **Integer paise.** Amounts are stored and returned as integer paise (`*_paise`), with no floats in the backend path. Rupees are formatted only in the frontend.
+- **Append-only.** A trigger refuses UPDATE and DELETE on `fee_entries`. The demo reset truncates the table before it deletes cases. Each line also writes a `fee_entry_recorded` event into the hash-chained audit trail. Reconciliation compares the two and flags `audit_mismatch`, so a hand-edited row is caught even if the trigger is bypassed.
+- **Lifecycle.** A fee is raised on first submission at the current schedule version. A deposit is held on approval, or when an appeal is overturned, at the version the fee was raised under. Releases and refunds are manual admin entries with a reason.
+- **The approval gate is off by default** (`WASP_FEE_GATES_APPROVAL=false`). When it is on, an approval is refused while a payment is due. It is off because placeholder amounts must not block a statutory decision. Only the competent authority decides.
+- **Payments are a mock.** `POST /api/applications/{id}/fees/pay` charges the outstanding amount, which the server computes. It needs an `Idempotency-Key` header of 8 to 64 characters, and a repeated key returns the first payment.
+
+Endpoints:
+
+- `GET /api/applications/{id}/fees`: the ledger with running balance, the summary and its flags.
+- `POST /api/applications/{id}/fees/pay`: institution only (mock).
+- `POST /api/applications/{id}/fees/entries`: admin only. Payment, refund, deposit release or adjustment (an adjustment may be negative).
+- `GET /api/reports/fees` (staff, `?mismatches=true` to list the mismatches) and `GET /api/reports/fees.csv`. Each export is audited as `report_exported`.
 
 ## Configuration
 
@@ -616,6 +635,9 @@ provides dev defaults.
 | `WASP_SANDES_MODE` | `off` | `mock` adds a Sandes channel to the outbox; `sandbox` or `production` make it fail, which demonstrates an outage |
 | `WASP_NSWS_BASE_URL` / `_API_KEY` (same for `DIGILOCKER`, `ESIGN`, `SANDES`) | empty | Read only by future real clients; never defaulted |
 | `WASP_INTEGRATION_CALLS_PER_MINUTE` | `30` | Per adapter; beyond it a call is audited as `rate_limited` |
+| `WASP_PAYMENTS_MODE` | `mock` | Only `mock` is wired up; the fee payment is a labelled mock, and other modes return 502 |
+| `WASP_FEE_DUE_DAYS` | `30` | Provisional, not a norm: a fee unpaid this long after submission is flagged overdue |
+| `WASP_FEE_GATES_APPROVAL` | `false` | When `true`, approval is refused while a fee is due. Off by default (see Fees and deposits) |
 | `WASP_INTEGRATION_TIMEOUT_SECONDS` | `10` | For future real clients; the mocks never wait |
 | `OMP_THREAD_LIMIT` | `1` (compose) | One Tesseract thread per worker process |
 | `WASP_STORAGE_BACKEND` / `WASP_LOCAL_STORAGE_DIR` | `s3` / `./data/documents` | `local` stores documents in a directory instead of S3 (running without Docker) |

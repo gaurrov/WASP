@@ -28,7 +28,7 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.types import interrupt
 from sqlalchemy import select
 
-from app import undertakings
+from app import fees, undertakings
 from app.audit import record_event
 from app.config import get_settings
 from app.db import SessionLocal
@@ -277,6 +277,8 @@ def finalize(state: CaseState) -> CaseState:
             ids = undertakings.create(db, application, conds, actor, decided_at)
             # A new dict, so the JSONB change is tracked (in-place edits can be lost on flush).
             application.decision = {**application.decision, "conditions": ids}
+        if approved:
+            fees.hold_deposit(db, application, actor)  # same transaction as the approval
         clear_stale_assignment(db, application, actor)
         record_event(
             db,
@@ -373,6 +375,8 @@ def decide_appeal(state: CaseState) -> CaseState:
             "decided_by": event["actor_id"],
             "decided_at": decided_at,
         }
+        if overturn:
+            fees.hold_deposit(db, application, actor)
         clear_stale_assignment(db, application, actor)
         record_event(
             db,

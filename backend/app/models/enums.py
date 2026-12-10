@@ -125,3 +125,12 @@ class DeliveryStatus(StrEnum):
     SENT = "sent"
     FAILED = "failed"  # will be retried at next_attempt_at
     DEAD = "dead"  # out of attempts; only an administrator can retry it
+
+
+class FeeKind(StrEnum):
+    FEE_DUE = "fee_due"
+    PAYMENT_RECEIVED = "payment_received"
+    REFUND = "refund"
+    DEPOSIT_HELD = "deposit_held"
+    DEPOSIT_RELEASED = "deposit_released"
+    ADJUSTMENT = "adjustment"  # the only kind that may be negative

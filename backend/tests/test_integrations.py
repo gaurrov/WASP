@@ -260,12 +260,13 @@ def test_the_approval_order_is_deterministic_and_only_for_approved_cases(
     assert "not an official AICTE record" in text
 
 
-def test_the_integrations_status_is_admin_only_and_lists_four_adapters(client, make_user):
+def test_the_integrations_status_is_admin_only_and_lists_five_adapters(client, make_user):
     admin = make_user(UserRole.ADMIN)
     reviewer = make_user(UserRole.REVIEWER)
     assert client.get("/api/integrations/status", headers=auth_headers(reviewer)).status_code == 403
     body = get(client, admin, "integrations/status")
-    assert [a["adapter"] for a in body["adapters"]] == ["nsws", "digilocker", "esign", "sandes"]
+    names = ["nsws", "digilocker", "esign", "sandes", "payments"]
+    assert [a["adapter"] for a in body["adapters"]] == names
     assert all(a["mode"] == "mock" for a in body["adapters"] if a["adapter"] != "sandes")
     assert body["adapters"][3]["mode"] == "off"
     assert body["notice"] == "Mock integrations - no real government access"

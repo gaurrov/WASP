@@ -94,6 +94,15 @@ class Settings(BaseSettings):
     sandes_api_key: str = ""
     integration_calls_per_minute: int = 30
     integration_timeout_seconds: int = 10  # for future real clients; the mocks never wait
+    payments_mode: Literal["mock", "sandbox", "production"] = "mock"
+    payments_base_url: str = ""
+    payments_api_key: str = ""
+
+    # Fees and deposits (illustrative amounts, see app/fees.yaml). fee_due_days is provisional, not
+    # a norm. The approval gate defaults to off: only the competent authority decides an outcome,
+    # and placeholder amounts must not block a statutory decision.
+    fee_due_days: int = 30
+    fee_gates_approval: bool = False
 
 
 @lru_cache

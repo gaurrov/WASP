@@ -17,6 +17,7 @@ from typing import Any
 from sqlalchemy import Select, func, select
 from sqlalchemy.orm import Session
 
+from app import fees
 from app.config import get_settings
 from app.lease import assess, lease_facts, rule_params
 from app.models import (
@@ -485,3 +486,81 @@ def undertaking_rows(db: Session, user: User, filters: Filters) -> list[list[Any
         ]
         for application, institution, u in db.execute(query)
     ]
+
+
+# --- Fees (illustrative amounts, integer paise) ----------------------------------------------
+
+FEE_COLUMNS = [
+    "reference",
+    "institution",
+    "aicte_id",
+    "created_at",
+    "seq",
+    "kind",
+    "amount_paise",
+    "running_outstanding_paise",
+    "deposit_held_paise",
+    "schedule_version",
+    "payment_reference",
+    "actor",
+    "reason",
+]
+
+
+def fee_ledgers(
+    db: Session, user: User, filters: Filters
+) -> list[tuple[Application, Institution, list]]:
+    """Each visible case with its ledger, loaded in one query for all the cases."""
+    found = list(
+        db.execute(
+            case_query(user, filters)
+            .order_by(Application.created_at, Application.id)
+            .limit(MAX_ROWS)
+        )
+    )
+    ledgers = fees.ledgers_for(db, [a.id for a, _ in found])
+    return [(a, i, ledgers.get(a.id, [])) for a, i in found]
+
+
+def fee_status(db: Session, user: User, filters: Filters) -> list[dict[str, Any]]:
+    """Per-case totals and flags, for the reconciliation list."""
+    found = fee_ledgers(db, user, filters)
+    mismatched = fees.audit_mismatches(db, [a.id for a, _, _ in found])
+    now = datetime.now(UTC)
+    return [
+        {
+            "application_id": str(a.id),
+            "reference": case_reference(a),
+            "institution": i.name,
+            "aicte_id": i.aicte_id,
+            **fees.summary(entries, a, now, audit_mismatch=a.id in mismatched),
+        }
+        for a, i, entries in found
+    ]
+
+
+def fee_rows(db: Session, user: User, filters: Filters) -> list[list[Any]]:
+    rows: list[list[Any]] = []
+    found = fee_ledgers(db, user, filters)
+    names = fees.actor_names(db, [e for _, _, entries in found for e in entries])
+    for application, institution, entries in found:
+        balances = fees.running_balances(entries)
+        for entry, (outstanding, deposit) in zip(entries, balances, strict=True):
+            rows.append(
+                [
+                    case_reference(application),
+                    institution.name,
+                    institution.aicte_id,
+                    entry.created_at,
+                    entry.seq,
+                    entry.kind.value,
+                    entry.amount_paise,
+                    outstanding,
+                    deposit,
+                    entry.schedule_version,
+                    entry.reference,
+                    names.get(entry.actor_id),
+                    entry.reason,
+                ]
+            )
+    return rows

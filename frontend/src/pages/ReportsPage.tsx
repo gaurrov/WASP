@@ -23,6 +23,7 @@ import {
   inputClass,
 } from "../components/ui";
 import { IntegrityCheck } from "../components/WorkflowPanel";
+import { fetchFeeReport } from "../fees";
 import { Link, useSearchParams } from "react-router";
 import {
   downloadReport,
@@ -171,6 +172,7 @@ export default function ReportsPage() {
       )}
       {summary.data && summary.data.applications > 0 && <SummaryView data={summary.data} />}
       {summary.data && summary.data.applications > 0 && <LeaseRiskPanel filters={active} />}
+      {summary.data && summary.data.applications > 0 && <FeeReconciliationPanel filters={active} />}
       {user?.role === "admin" && <AuditLog />}
     </Layout>
   );
@@ -207,6 +209,9 @@ function Downloads({ filters }: { filters: ReportFilters }) {
         </Button>
         <Button onClick={() => run("lease-risk.csv", "Land lease risk")} disabled={!!busy}>
           <Download size={15} aria-hidden /> Land lease risk (CSV)
+        </Button>
+        <Button onClick={() => run("fees.csv", "Fees")} disabled={!!busy}>
+          <Download size={15} aria-hidden /> Fees (CSV)
         </Button>
       </div>
       <p className="mt-2 text-[13px] text-muted">Files open in Excel with accents intact. Text that looks like a formula is saved as plain text.</p>
@@ -363,6 +368,39 @@ function LeaseRiskPanel({ filters }: { filters: ReportFilters }) {
           </li>
         ))}
       </ul>
+    </Panel>
+  );
+}
+
+/** Cases whose fee ledger no longer matches the audit trail. Amounts are illustrative. */
+function FeeReconciliationPanel({ filters }: { filters: ReportFilters }) {
+  const mismatches = useQuery({
+    queryKey: ["reports", "fees", "mismatches", filters],
+    queryFn: () => fetchFeeReport(filters, true),
+  });
+  if (!mismatches.data) return null;
+  return (
+    <Panel title="Fee ledger reconciliation" className="mb-8">
+      <p className="px-5 pt-3 text-sm text-muted">
+        {mismatches.data.disclaimer} A line that does not match its audit event is listed here.
+      </p>
+      {mismatches.data.cases.length === 0 ? (
+        <p className="px-5 py-4 text-muted">Every fee line matches the audit trail.</p>
+      ) : (
+        <ul className="divide-y">
+          {mismatches.data.cases.map((row) => (
+            <li key={row.application_id} className="flex flex-wrap items-baseline justify-between gap-2 px-5 py-3">
+              <span>
+                <Link to={`/applications/${row.application_id}`} className="font-bold underline">
+                  {row.reference}
+                </Link>
+                , {row.institution}
+              </span>
+              <Pill tone="fail">Does not match the audit trail</Pill>
+            </li>
+          ))}
+        </ul>
+      )}
     </Panel>
   );
 }
