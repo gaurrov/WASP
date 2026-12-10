@@ -634,6 +634,8 @@ export type AlertStatus =
   | "scheduled"
   | "action_pending";
 
+export type AlertTier = "notice" | "warning" | "imminent" | "overdue";
+
 export interface Alert {
   id: string;
   alert_type:
@@ -658,9 +660,12 @@ export interface Alert {
   escalated_at: string | null;
   resolved_at: string | null;
   resolution_note: string | null;
+  tier: AlertTier | null;
 }
 
-export const fetchAlerts = (params: { status?: "open" | "resolved" | "all"; application_id?: string } = {}) =>
+export const fetchAlerts = (
+  params: { status?: "open" | "resolved" | "all"; application_id?: string; tier?: AlertTier } = {},
+) =>
   api<Alert[]>(`/alerts?${new URLSearchParams(params as Record<string, string>)}`);
 
 export const fetchAlertSummary = () =>

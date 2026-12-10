@@ -1,4 +1,5 @@
 from celery import Celery
+from celery.schedules import crontab
 
 from app.config import get_settings
 
@@ -35,6 +36,11 @@ celery_app.conf.update(
         "notifications-deliver": {
             "task": "app.notifications.deliver_pending",
             "schedule": settings.notify_interval_seconds,
+        },
+        # 09:00 IST (UTC+5:30, no DST)
+        "alerts-digest": {
+            "task": "app.notifications.daily_digest",
+            "schedule": crontab(hour=3, minute=30),
         },
     },
 )

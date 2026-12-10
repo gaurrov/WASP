@@ -7,6 +7,7 @@
   python -m app.demo load --story committee --stage visit_booked   # the expert-visit story
   python -m app.demo rehearse --times 5    # run the whole story N times, asserting each step
   python -m app.demo metrics               # measured pitch numbers (writes /data/METRICS.md)
+  python -m app.demo digest                # send today's alert digest now (dev only)
   python -m app.demo tamper [--application ID] [--undo]   # edit a case's audit chain (dev only)
 
 Stages: draft, submitted, clarification, resubmitted, approved, renewed.
@@ -24,6 +25,7 @@ from pathlib import Path
 
 from app.demo import committee, ops, scenario
 from app.demo.client import DemoError
+from app.notifications.tasks import daily_digest_task
 
 
 def main() -> int:
@@ -37,6 +39,7 @@ def main() -> int:
     sub.add_parser("preflight")
     sub.add_parser("reset")
     sub.add_parser("spread")
+    sub.add_parser("digest")
     load_cmd = sub.add_parser("load")
     load_cmd.add_argument("--story", choices=["main", "committee"], default="main")
     load_cmd.add_argument("--stage", choices=[*scenario.STAGES, *committee.STAGES])
@@ -75,6 +78,10 @@ def main() -> int:
                 raise SystemExit(f"main stages: {', '.join(scenario.STAGES)}")
             demo = scenario.run(until=stage)
             print(f"Loaded stage '{stage}': http://127.0.0.1:5173/applications/{demo.app_id}")
+    elif args.command == "digest":
+        ops.require_dev()
+        sent = daily_digest_task()
+        print(f"Digest: {sent} sent (repeats today are skipped).")
     elif args.command == "spread":
         ops.require_dev()
         ops.spread()
