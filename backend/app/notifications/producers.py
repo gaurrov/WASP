@@ -6,14 +6,16 @@ staffing, committee notes or recommendations.
 """
 
 import uuid
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.checklists import APPLICATION_TYPES
 from app.config import get_settings
 from app.models import Alert, Application, Expert, Institution, Notification, User
-from app.models.enums import ApplicationStatus
+from app.models.enums import AlertStatus, ApplicationStatus
+from app.monitoring.obligations import TIERS, alert_tier
 from app.notifications.core import (
     holder_or_pool,
     institution_users,
@@ -22,6 +24,8 @@ from app.notifications.core import (
     resolve_recipients,
 )
 from app.queues import STAFF_OWNERS, OwnerRole, stage_owner
+
+IST = timezone(timedelta(hours=5, minutes=30))  # India has no DST, so no tzdata is needed
 
 STAGE_PHRASE = {
     ApplicationStatus.NEEDS_REVIEW: "scrutiny",
@@ -56,11 +60,16 @@ def alert_event(
     """Tell the audience an alert was raised, went overdue, escalated or reopened."""
     escalated = event == "escalated"
     people = resolve_recipients(db, application, alert.audience, escalate=escalated)
-    prefix = {"raised": "", "overdue": "Overdue: ", "escalated": "Escalated: ", "reopened": ""}[
-        event
-    ]
+    prefix = {
+        "raised": "",
+        "imminent": "Due soon: ",
+        "overdue": "Overdue: ",
+        "escalated": "Escalated: ",
+        "reopened": "",
+    }[event]
     lead = {
         "raised": "",
+        "imminent": "This is due soon. ",
         "overdue": "This is now overdue. ",
         "escalated": "This has been overdue for some time and needs attention. ",
         "reopened": "The condition is back. ",
@@ -69,6 +78,7 @@ def alert_event(
     due = _stamp(alert.due_at) if alert.due_at else "-"
     token = {
         "raised": "",
+        "imminent": f":{due}",
         "overdue": f":{due}",
         "escalated": f":{due}",
         "reopened": f":{_stamp(now)}",
@@ -84,6 +94,55 @@ def alert_event(
         alert=alert,
         dedupe_key=f"alert:{alert.id}:{event}{token[event]}",
     )
+
+
+TIER_HEADINGS = {
+    "overdue": "Overdue",
+    "imminent": "Due soon",
+    "warning": "Warning",
+    "notice": "Notice",
+}
+
+
+def daily_digest(db: Session, now: datetime) -> int:
+    """One summary per person per day of their open alerts. Returns how many were new."""
+    day = now.astimezone(IST).date()
+    alerts = db.scalars(
+        select(Alert).where(Alert.status != AlertStatus.RESOLVED, Alert.application_id.is_not(None))
+    ).all()
+    buckets: dict[uuid.UUID, tuple[User, list[tuple[str, str, Alert]]]] = {}
+    for alert in alerts:
+        # shortcut: recipients resolved per alert (N queries); batch if alert counts grow.
+        application = db.get(Application, alert.application_id)
+        tier = alert_tier(alert, now) or "notice"
+        for person in resolve_recipients(db, application, alert.audience):
+            buckets.setdefault(person.id, (person, []))[1].append(
+                (tier, case_label(db, application), alert)
+            )
+    sent = 0
+    for person, items in buckets.values():
+        lines = []
+        for tier in reversed(TIERS):
+            group = sorted((i for i in items if i[0] == tier), key=lambda i: i[1])
+            if not group:
+                continue
+            lines.append(f"{TIER_HEADINGS[tier]}")
+            for _, label, alert in group:
+                due = f" (due {alert.due_at.astimezone(IST):%d %b %Y})" if alert.due_at else ""
+                lines.append(f"- {label}: {alert.title}{due}")
+            lines.append("")
+        sent += len(
+            notify(
+                db,
+                "alert_digest",
+                [person],
+                title=f"Your open alerts, {day:%d %b %Y}: {len(items)}",
+                body="\n".join(lines).strip(),
+                link="/alerts",
+                dedupe_key=f"digest:{day.isoformat()}",
+            )
+        )
+    return sent
 
 
 # --- Case movement ------------------------------------------------------------------------

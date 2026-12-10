@@ -1,7 +1,7 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link } from "react-router";
-import { acknowledgeAlert, resolveAlert, type Alert } from "../applications";
+import { acknowledgeAlert, resolveAlert, type Alert, type AlertTier } from "../applications";
 import { useAuth } from "../auth";
 import { Button, Pill, buttonClass, formatDate, inputClass, type Tone } from "./ui";
 
@@ -22,6 +22,14 @@ const STATUS: Record<string, { label: string; tone: Tone }> = {
   resolved: { label: "Resolved", tone: "pass" },
 };
 
+// How close the alert is to its due date. Shown beside the status only when it says something new.
+const TIER: Record<AlertTier, { label: string; tone: Tone }> = {
+  notice: { label: "Notice", tone: "neutral" },
+  warning: { label: "Warning", tone: "info" },
+  imminent: { label: "Due soon", tone: "review" },
+  overdue: { label: "Overdue", tone: "fail" },
+};
+
 const OPEN = ["active", "acknowledged", "overdue", "escalated", "reopened"];
 
 /**
@@ -37,6 +45,7 @@ export default function AlertCard({ alert, variant = "card" }: { alert: Alert; v
   const open = OPEN.includes(alert.status);
   const severity = SEVERITY[alert.severity] ?? SEVERITY.info;
   const status = STATUS[alert.status] ?? { label: alert.status, tone: "neutral" as Tone };
+  const tier = alert.tier && TIER[alert.tier].label !== status.label ? TIER[alert.tier] : undefined;
 
   const refresh = () => {
     for (const key of ["alerts", "alert-summary"]) queryClient.invalidateQueries({ queryKey: [key] });
@@ -65,6 +74,7 @@ export default function AlertCard({ alert, variant = "card" }: { alert: Alert; v
           </p>
         </div>
         <Pill tone={status.tone}>{status.label}</Pill>
+        {tier && <Pill tone={tier.tone}>{tier.label}</Pill>}
         {renewal && (
           <Link to={`/applications/${alert.application_id}`} className={buttonClass("primary", "sm")}>
             Upload renewal
@@ -97,6 +107,7 @@ export default function AlertCard({ alert, variant = "card" }: { alert: Alert; v
             {alert.audience === "reviewer" && <Pill tone="neutral">For reviewers</Pill>}
             {alert.audience === "committee" && <Pill tone="neutral">For the committee</Pill>}
             <Pill tone={status.tone}>{status.label}</Pill>
+            {tier && <Pill tone={tier.tone}>{tier.label}</Pill>}
           </div>
         </div>
 

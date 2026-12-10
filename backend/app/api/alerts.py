@@ -14,6 +14,7 @@ from app.config import get_settings
 from app.db import get_db
 from app.models import Alert, Application, Institution, User
 from app.models.enums import AlertStatus, Severity, UserRole
+from app.monitoring.obligations import TIERS, alert_tier
 from app.monitoring.scan import OPEN, scan_all
 from app.queues import committee_visibility
 
@@ -42,6 +43,7 @@ class AlertOut(BaseModel):
     escalated_at: datetime | None
     resolved_at: datetime | None
     resolution_note: str | None
+    tier: str | None  # notice | warning | imminent | overdue; derived from the clock
 
 
 class ResolveIn(BaseModel):
@@ -79,6 +81,7 @@ def list_alerts(
     db: DB,
     status: Literal["open", "resolved", "all"] = "open",
     application_id: uuid.UUID | None = None,
+    tier: Literal[*TIERS] | None = None,
 ) -> list[AlertOut]:
     q = visible(
         select(Alert, Institution.name, Application)
@@ -98,9 +101,11 @@ def list_alerts(
         db.execute(q).all(),
         key=lambda r: (rank[r[0].severity], r[0].due_at or datetime.max.replace(tzinfo=UTC)),
     )
-    return [
+    now = datetime.now(UTC)
+    out = [
         AlertOut(
             **{f: getattr(a, f) for f in AlertOut.model_fields if hasattr(a, f)},
+            tier=alert_tier(a, now),
             institution_name=name,
             application_label=(
                 f"{APPLICATION_TYPES[app.application_type].label} {app.academic_year}"
@@ -110,6 +115,7 @@ def list_alerts(
         )
         for a, name, app in rows
     ]
+    return [x for x in out if tier is None or x.tier == tier]
 
 
 @router.get("/alerts/summary")

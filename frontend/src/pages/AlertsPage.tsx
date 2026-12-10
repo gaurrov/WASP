@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { fetchAlerts, runMonitoringScan } from "../applications";
+import { fetchAlerts, runMonitoringScan, type AlertTier } from "../applications";
 import { useAuth } from "../auth";
 import AlertCard from "../components/AlertCard";
 import Layout from "../components/Layout";
@@ -12,13 +12,22 @@ const FILTERS: { key: Filter; label: string }[] = [
   { key: "resolved", label: "Resolved" },
   { key: "all", label: "All" },
 ];
+type TierFilter = AlertTier | "any";
+const TIERS: { key: TierFilter; label: string }[] = [
+  { key: "any", label: "Any" },
+  { key: "notice", label: "Notice" },
+  { key: "warning", label: "Warning" },
+  { key: "imminent", label: "Due soon" },
+  { key: "overdue", label: "Overdue" },
+];
 
 export default function AlertsPage() {
   const { user } = useAuth();
   const [filter, setFilter] = useState<Filter>("open");
+  const [tier, setTier] = useState<TierFilter>("any");
   const { data: alerts, isLoading } = useQuery({
-    queryKey: ["alerts", filter],
-    queryFn: () => fetchAlerts({ status: filter }),
+    queryKey: ["alerts", filter, tier],
+    queryFn: () => fetchAlerts({ status: filter, ...(tier === "any" ? {} : { tier }) }),
     refetchInterval: 30_000,
   });
 
@@ -46,6 +55,31 @@ export default function AlertsPage() {
           ))}
         </div>
         {user?.role === "admin" && <ScanControl />}
+      </div>
+
+      <div className="mb-6 flex flex-wrap items-center gap-4">
+        <div role="group" aria-label="Filter alerts by timing" className="flex flex-wrap gap-1">
+          {TIERS.map((t) => (
+            <button
+              key={t.key}
+              type="button"
+              aria-pressed={tier === t.key}
+              onClick={() => setTier(t.key)}
+              className={`rounded-full px-3.5 py-1.5 text-sm transition-colors ${
+                tier === t.key ? "bg-ink text-sheet" : "text-muted hover:bg-sheet hover:text-ink"
+              }`}
+            >
+              {t.label}
+            </button>
+          ))}
+        </div>
+      </div>
+      <div className="mb-6 max-w-3xl text-sm text-muted">
+        <p className="font-bold text-ink">How alerts reach you</p>
+        <p>
+          Alerts that are due soon, overdue or critical notify you straight away. Others are
+          collected into one summary each morning at 09:00 IST.
+        </p>
       </div>
 
       <div className="space-y-3">

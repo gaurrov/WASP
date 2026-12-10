@@ -3,6 +3,7 @@ from datetime import UTC, datetime
 
 from app.db import SessionLocal
 from app.notifications.delivery import deliver_pending
+from app.notifications.producers import daily_digest
 from app.worker import celery_app
 
 log = logging.getLogger(__name__)
@@ -24,3 +25,11 @@ def deliver_pending_task() -> dict[str, int]:
     if result.attempted:
         log.info("Notification delivery: %s", vars(result))
     return vars(result)
+
+
+@celery_app.task(name="app.notifications.daily_digest")
+def daily_digest_task() -> int:
+    with SessionLocal() as db:
+        sent = daily_digest(db, datetime.now(UTC))
+        db.commit()
+    return sent

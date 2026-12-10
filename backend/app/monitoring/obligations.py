@@ -16,8 +16,14 @@ from sqlalchemy.orm import Session
 from app.config import get_settings
 from app.lease import assess, lease_facts, rule_params
 from app.milestones import day_end, stage_milestones, template_for
-from app.models import Application, Document, ExtractedFact, Undertaking, WorkflowEvent
-from app.models.enums import ApplicationStatus, MilestoneStatus, Severity, UndertakingStatus
+from app.models import Alert, Application, Document, ExtractedFact, Undertaking, WorkflowEvent
+from app.models.enums import (
+    AlertStatus,
+    ApplicationStatus,
+    MilestoneStatus,
+    Severity,
+    UndertakingStatus,
+)
 
 # Applications whose obligations are monitored: under review, waiting, or approved.
 MONITORED = {
@@ -51,6 +57,26 @@ class Obligation:
     message: str
     due_at: datetime
     details: dict[str, Any] = field(default_factory=dict)
+
+
+TIERS = ("notice", "warning", "imminent", "overdue")
+
+
+def alert_tier(alert: Alert, now: datetime) -> str | None:
+    """How close an open alert is to its due date. Derived from the clock, never stored."""
+    if alert.status == AlertStatus.RESOLVED or alert.due_at is None:
+        return None
+    if now > alert.due_at or alert.status in (AlertStatus.OVERDUE, AlertStatus.ESCALATED):
+        return "overdue"
+    # shortcut: window starts at created_at, so a reopened alert keeps its first start;
+    # store a window start if that matters.
+    start = alert.created_at or now
+    window = (alert.due_at - start).total_seconds()
+    used = (now - start).total_seconds() / window if window > 0 else 1.0
+    settings = get_settings()
+    if used >= settings.alert_tier_imminent:
+        return "imminent"
+    return "warning" if used >= settings.alert_tier_warning else "notice"
 
 
 def _start_of_day(d: date) -> datetime:

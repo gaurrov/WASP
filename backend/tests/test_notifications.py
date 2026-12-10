@@ -18,6 +18,7 @@ from app.notifications import notify, resolve_recipients
 from app.notifications import tasks as notification_tasks
 from app.notifications.channels import ChannelError, DevMailbox, Message, set_outage
 from app.notifications.delivery import backoff_seconds, claim_due, deliver_pending
+from app.notifications.producers import daily_digest
 from tests.conftest import complete_milestones
 from tests.test_milestones import case_at, world  # noqa: F401  (the fixture)
 from tests.test_queues import (
@@ -454,12 +455,11 @@ def test_alerts_notify_their_audience_and_repeated_scans_add_nothing(client, wor
             scan_all(db, start + timedelta(days=days))
             db.commit()
 
-    scan(6)  # past the committee stage deadline's notice window
-    after_first = len(mine(world["committee"], kind="alert_raised"))
-    assert after_first == 1
+    scan(6)  # 6 of the stage's 7 days: due soon, so it notifies at once
+    assert len(mine(world["committee"], kind="alert_imminent")) == 1
     scan(6)
     scan(6)
-    assert len(mine(world["committee"], kind="alert_raised")) == after_first
+    assert len(mine(world["committee"], kind="alert_imminent")) == 1
 
     scan(9)  # the visit milestone is due soon: its own alert takes over
     scan(12)  # and is overdue
@@ -485,7 +485,10 @@ def test_an_institution_alert_notifies_the_institution_with_a_link(client, world
     with SessionLocal() as db:
         alert = db.scalar(select(Alert).where(Alert.alert_type == "clarification_response"))
         assert alert is not None
-    raised = mine(world["inst"], kind="alert_raised")
-    assert raised and raised[0].link == f"/applications/{app_id}"
-    assert raised[0].alert_id == alert.id
-    assert not mine(world["reviewer"], kind="alert_raised")  # an institution task isn't theirs
+    assert not mine(world["inst"], kind="alert_raised")  # a notice: collected into the digest
+    with SessionLocal() as db:
+        assert daily_digest(db, datetime.now(UTC)) == 1
+        db.commit()
+    (digest,) = mine(world["inst"], kind="alert_digest")
+    assert alert.title in digest.body and digest.link == "/alerts"
+    assert not mine(world["reviewer"], kind="alert_digest")  # an institution task isn't theirs

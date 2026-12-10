@@ -41,6 +41,9 @@ class Settings(BaseSettings):
     appeal_window_days: int = 30  # provisional, not an APH norm
     milestone_notice_days: int = 2  # alert the committee this many days before a milestone is due
     undertaking_notice_days: int = 14  # provisional reminder window, not an APH norm
+    # Share of an alert's window used before it is a "warning" / "imminent". Provisional, not norms.
+    alert_tier_warning: float = 0.5
+    alert_tier_imminent: float = 0.8
 
     # Notifications (outbox). The dev mailbox is the default channel and needs nothing; setting
     # smtp_host switches the email channel to SMTP.

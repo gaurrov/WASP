@@ -127,7 +127,7 @@ function Message({ n, onOpen }: { n: AppNotification; onOpen: () => void }) {
         <div className="mt-2 flex flex-wrap gap-4 text-sm">
           {n.link && (
             <Link to={n.link} onClick={onOpen} className="font-bold text-link underline underline-offset-2 hover:text-ink-hover">
-              Open the case
+              {n.kind === "alert_digest" ? "Open alerts" : "Open the case"}
             </Link>
           )}
           {isUnread && (

@@ -206,8 +206,8 @@ WASP/
 | `core.py` | `notify()` writes one in-app notification per recipient plus an outbox row per email channel, in the caller's transaction. The `dedupe_key` (which includes the recipient) is unique, so repeats are no-ops. `resolve_recipients()`: institution users; the holder, else the role pool; admins for escalations. Nobody to tell records `notification_skipped` (listed on the admin Delivery tab). A commit that queued mail enqueues delivery |
 | `channels.py` | `DevMailbox` (default; nothing leaves the machine, the rendered email is kept on the delivery row) and `Smtp` (stdlib, used only when `WASP_SMTP_HOST` is set). Dev-only outage switch for demonstrating retries |
 | `delivery.py` | `deliver_pending()`: `FOR UPDATE SKIP LOCKED`, exponential backoff, `dead` after `WASP_NOTIFY_MAX_ATTEMPTS`, each outcome audited; `retry_delivery()`; `attempt_now()` (dev only: one counted attempt without waiting, so *Gave up* can be shown in seconds) |
-| `producers.py` | What is said and to whom: alert raised, overdue, escalated, reopened; acknowledgement on submit; resubmission; clarification; stage entered or sent back; assignment; milestone recorded; decision |
-| `tasks.py` | Celery task `app.notifications.deliver_pending` (queue `monitoring`, run by beat) |
+| `producers.py` | What is said and to whom: alert raised, due soon, overdue, escalated, reopened; `daily_digest()`, one summary per person per IST day of open alerts (the non-urgent ones are collected here, not sent at once); acknowledgement on submit; resubmission; clarification; stage entered or sent back; assignment; milestone recorded; decision |
+| `tasks.py` | Celery tasks `app.notifications.deliver_pending` (queue `monitoring`, run by beat) and `app.notifications.daily_digest` (beat, 09:00 IST) |
 
 A notification only tells someone what is already recorded; it never changes a case. Delivery
 rows move `pending`, then `sent`, or `failed` (retried at `next_attempt_at`) and finally `dead`
@@ -526,7 +526,7 @@ All under `/api`; interactive docs at http://localhost:8000/docs. **I** = instit
 | GET | `/rules` | R, A | Rules and verification state |
 | GET | `/rules/{id}/candidates` | R, A | Handbook passages likely to contain the rule's norm |
 | POST | `/rules/{id}/verify` | A | Pin a rule to the clause you confirmed |
-| GET | `/alerts?status=&application_id=` | any | Alerts (`open`/`resolved`/`all`); institutions see their own institution-facing alerts |
+| GET | `/alerts?status=&application_id=&tier=` | any | Alerts (`open`/`resolved`/`all`); `tier` is `notice`, `warning`, `imminent` or `overdue` (derived from the clock; thresholds provisional, not APH norms); institutions see their own institution-facing alerts |
 | GET | `/alerts/summary` | any | Open alert counts for the nav badge |
 | POST | `/alerts/{id}/acknowledge` | any | Acknowledge |
 | POST | `/alerts/{id}/resolve` | R, A | Resolve with a note (alternative outcome) |
@@ -544,6 +544,7 @@ All under `/api`; interactive docs at http://localhost:8000/docs. **I** = instit
 | `app.monitoring.scan_application` | `monitoring` | extraction finished, any workflow transition |
 | `app.monitoring.scan_all` | `monitoring` | Celery beat, every `WASP_MONITORING_INTERVAL_SECONDS` |
 | `app.notifications.deliver_pending` | `monitoring` | Celery beat every `WASP_NOTIFY_INTERVAL_SECONDS`, and right after a commit that queued mail |
+| `app.notifications.daily_digest` | `monitoring` | Celery beat at 03:30 UTC (09:00 IST, no DST) |
 
 Tasks are idempotent and use late acknowledgement, so a crashed worker's task is redelivered
 safely. If Redis is down, uploads still succeed and documents stay `pending` until reprocessed.

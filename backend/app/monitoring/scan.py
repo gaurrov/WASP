@@ -18,7 +18,7 @@ from app.audit import record_event
 from app.config import get_settings
 from app.models import Alert, Application
 from app.models.enums import AlertStatus, Severity
-from app.monitoring.obligations import Obligation, obligations_for
+from app.monitoring.obligations import Obligation, alert_tier, obligations_for
 from app.notifications.producers import alert_event
 
 OPEN = {
@@ -71,10 +71,20 @@ def _should_reopen(alert: Alert, ob: Obligation) -> bool:
 
 
 def _advance(
-    db: Session, app: Application, alert: Alert, now: datetime, result: ScanResult
+    db: Session,
+    app: Application,
+    alert: Alert,
+    now: datetime,
+    result: ScanResult,
+    announce_imminent: bool = True,
 ) -> None:
     """Time-based transitions for an open alert."""
-    if alert.due_at is None or now <= alert.due_at:
+    if alert.due_at is None:
+        return
+    if now <= alert.due_at:
+        # A reopen in this scan already said the alert is back; no need to say it is due soon too.
+        if announce_imminent and alert_tier(alert, now) == "imminent":
+            alert_event(db, alert, "imminent", now, app)  # no state change, so no audit event
         return
     escalate_at = alert.due_at + timedelta(days=get_settings().escalate_after_days)
     if now > escalate_at and alert.status != AlertStatus.ESCALATED:
@@ -106,6 +116,7 @@ def scan_application(db: Session, app: Application, now: datetime) -> ScanResult
 
     for key, ob in obligations.items():
         alert = existing.get(key)
+        reopened = False
         if alert is None:
             alert = Alert(
                 institution_id=ob.institution_id,
@@ -119,7 +130,10 @@ def scan_application(db: Session, app: Application, now: datetime) -> ScanResult
             db.flush()
             result.raised += 1
             _event(db, alert, "raised", due_at=ob.due_at.isoformat())
-            alert_event(db, alert, "raised", now, app)
+            # Imminent and overdue are announced by _advance below, so they are not sent twice.
+            tier = alert_tier(alert, now)
+            if alert.severity == Severity.CRITICAL and tier not in ("imminent", "overdue"):
+                alert_event(db, alert, "raised", now, app)
         elif alert.status == AlertStatus.RESOLVED:
             if not _should_reopen(alert, ob):
                 continue
@@ -129,10 +143,17 @@ def scan_application(db: Session, app: Application, now: datetime) -> ScanResult
             result.reopened += 1
             _event(db, alert, "reopened")
             alert_event(db, alert, "reopened", now, app)
+            reopened = True
+        elif alert.status == AlertStatus.OVERDUE and ob.due_at > alert.due_at:
+            # Rescheduled later: no longer overdue, so it counts down from the new date.
+            _apply(alert, ob)
+            alert.status = AlertStatus.ACTIVE
+            result.updated += 1
+            _event(db, alert, "rescheduled", due_at=ob.due_at.isoformat())
         elif _apply(alert, ob):
             result.updated += 1
         alert.last_seen_at = now
-        _advance(db, app, alert, now, result)
+        _advance(db, app, alert, now, result, announce_imminent=not reopened)
 
     for key, alert in existing.items():
         if key not in obligations and alert.status in OPEN:
