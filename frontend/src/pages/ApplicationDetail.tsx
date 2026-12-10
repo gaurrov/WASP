@@ -384,6 +384,9 @@ export default function ApplicationDetail() {
                 ["Programme", app.declared.programme],
                 ["Sanctioned intake", `${app.declared.sanctioned_intake} per year`],
                 ["Faculty", app.declared.faculty_count],
+                ...(app.declared.accredited === undefined
+                  ? []
+                  : [["Accredited", app.declared.accredited ? "Yes" : "No"]]),
               ].map(([label, value]) => (
                 <div key={label} className="px-5 py-3">
                   <dt className="text-sm text-muted">{label}</dt>

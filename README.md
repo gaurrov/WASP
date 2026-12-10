@@ -185,7 +185,7 @@ WASP/
 | `storage.py` | S3 client and bucket bootstrap | `get_s3()`, `ensure_bucket()` |
 | `worker.py` | Celery app, queue routing, eager mode for tests | `celery -A app.worker worker` |
 | `audit.py` | Append-only event log written in the caller's transaction | `record_event(...)` |
-| `checklists.py` | Required documents per application type (**placeholder**, see limitations): extension of approval, increase in intake, new programme | `APPLICATION_TYPES` |
+| `checklists.py` | Required documents and a plain description per application type (**placeholder**, see limitations): the eight types in the routing table below | `APPLICATION_TYPES` |
 | `routing.py` + `routing.yaml` | Derives the approval route from the application type, declared values and the institution's state. Versioned, provisional entries; no match falls back to `scrutiny_only`. Also owns the stage ladder of each route | `derive_route()`, `ROUTE_STAGES` |
 | `queues.py` | Who holds a case: the stage-to-owner map, `owner_of()`, assignment clearing, committee-officer visibility, queue timing | `owner_of()`, `committee_visibility()` |
 | `milestones.py` + `stages.yaml` | Committee stage templates (EVC: visit scheduled, visit completed, report uploaded, recommendation; SAC/SHC: hearing scheduled, hearing held, recommendation) and the one place milestones are opened or voided (`ensure_stage_milestones`). Entering a stage opens a new round; leaving early voids what was open. Templates are versioned and provisional, and a new stage needs no API change | `ensure_stage_milestones()`, `missing_milestones()` |
@@ -346,10 +346,25 @@ highest priority that matches. Published versions are never edited: to change a 
 `version: 2`. Every entry is provisional (it carries a `norm_note` saying the mapping is
 illustrative and not yet verified against the handbook).
 
+**Application types and routes (illustrative, unverified against the APH 2024-27).** The applicant
+never picks the route; the routing rule for the type and declared values sets it.
+
+| Type | Route | Condition |
+|---|---|---|
+| Extension of approval | Scrutiny only | Below 300 intake (`ROUTE-EXT-001`); from 300, scrutiny with expert visit (`ROUTE-EXT-002`) |
+| Increase in intake | Scrutiny with expert visit | Scrutiny only when accredited is declared (`ROUTE-INT-002`) |
+| New programme | Scrutiny, expert visit and committee | Always |
+| New institution | Scrutiny, expert visit and committee | Always |
+| Change of site / location | Scrutiny with expert visit | Always |
+| Merger of institutions | Scrutiny, expert visit and committee | Always |
+| Conversion to co-education | Scrutiny only | Always |
+| Reduction in intake | Scrutiny only | Always |
+
 **To add a routing rule:** add an entry to `routing.yaml` (new `code`, or a new `version` of an
 existing one) and a test in `tests/test_routing.py`. **To add an application type:** a checklist
-in `checklists.py`, an entry in `routing.yaml`, and applicability in `rules.yaml` for any rule
-that should check it (add a new rule version, as `DOC-REQ-001` v2 did).
+and description in `checklists.py`, a routing entry in `routing.yaml`, and a case reference in
+`TYPE_CODES` (`app/public.py`). Rules apply to every type unless their `applicability` says
+otherwise; `DOC-REQ-001` v3 now applies to all types.
 
 **Queues and ownership.** `queues.STAGE_OWNER` maps each status to an owner role (reviewer for
 scrutiny and the final decision, committee officer for EVC and SAC/SHC, institution for drafts and
@@ -515,7 +530,7 @@ All under `/api`; interactive docs at http://localhost:8000/docs. **I** = instit
 | GET | `/public/institutions/{aicte_id}` | — | One such institution (404 if unknown or nothing is approved) |
 | GET | `/public/track?reference=&aicte_id=` | — | The coarse step of a case (Received, Under scrutiny, With the committee, Awaiting decision, Decided) and the date. A wrong pair is the same 404 as an unknown case |
 | GET | `/public/stats` | — | Approved institutions by state (cacheable) |
-| GET | `/reports/applications.csv`, `/reports/alerts.csv` | R, C, A | CSV exports. Filters `status`, `route`, `state`, `date_from`, `date_to`. Committee officers get only the cases they can see. Each export is audited |
+| GET | `/reports/applications.csv`, `/reports/alerts.csv` | R, C, A | CSV exports. Filters `status`, `route`, `application_type`, `state`, `date_from`, `date_to`. Committee officers get only the cases they can see. Each export is audited |
 | GET | `/reports/audit.csv?application_id=` | R, C, A | One case's audit trail as CSV (admins may omit the case for the whole log) |
 | GET | `/reports/summary` | R, C, A | Average days per stage, cases by route, overdue milestones, review-time breaches, failing notifications |
 | GET | `/reports/audit-log` | A | The audit trail, newest first, filtered by actor, case, event type and date, paged |

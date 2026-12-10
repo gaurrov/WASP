@@ -30,6 +30,7 @@ import pymupdf
 from app import synthetic
 from app.demo.client import API, Client, DemoError, wait_until
 from app.demo.scenario import DECLARED
+from app.public import TYPE_CODES
 
 STAGES = [
     "intake",
@@ -340,12 +341,7 @@ class CommitteeStory:
 
 
 def _reference(detail: dict) -> str:
-    codes = {
-        "extension_of_approval": "EoA",
-        "increase_in_intake": "IiI",
-        "new_programme": "NewProg",
-    }
-    code = codes.get(detail["application_type"], detail["application_type"])
+    code = TYPE_CODES.get(detail["application_type"], detail["application_type"])
     return f"{code}/{detail['academic_year']}/{detail['id'][:6].upper()}"
 
 

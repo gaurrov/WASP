@@ -32,13 +32,16 @@ export interface ChecklistItem {
 export interface ApplicationType {
   code: string;
   label: string;
+  description: string;
   checklist: ChecklistItem[];
+  declares: string[];
 }
 
 export interface DeclaredValues {
   programme: string;
   sanctioned_intake: number;
   faculty_count: number;
+  accredited?: boolean;
 }
 
 export interface DocumentInfo {
@@ -217,7 +220,12 @@ export interface RoutePreview {
 export const previewRoute = (body: {
   application_type: string;
   academic_year?: string;
-  declared: { programme?: string; sanctioned_intake?: number; faculty_count?: number };
+  declared: {
+    programme?: string;
+    sanctioned_intake?: number;
+    faculty_count?: number;
+    accredited?: boolean;
+  };
 }) => apiJson<RoutePreview>("/routing/preview", "POST", body);
 
 export const overrideRoute = (id: string, body: { route: WorkflowRoute; reason: string }) =>

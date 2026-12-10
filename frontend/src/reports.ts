@@ -5,6 +5,7 @@ export interface ReportFilters {
   region?: string;
   status?: string;
   route?: string;
+  application_type?: string;
   date_from?: string;
   date_to?: string;
 }

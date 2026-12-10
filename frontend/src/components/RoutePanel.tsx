@@ -65,12 +65,14 @@ export function RoutePreviewPanel({
   type,
   academicYear,
   intake,
+  accredited,
 }: {
   type: string;
   academicYear: string;
   intake: string;
+  accredited?: boolean;
 }) {
-  const key = useDebounced({ type, academicYear, intake });
+  const key = useDebounced({ type, academicYear, intake, accredited });
   const { data, isLoading, error } = useQuery({
     queryKey: ["route-preview", key],
     enabled: !!key.type,
@@ -79,7 +81,10 @@ export function RoutePreviewPanel({
       previewRoute({
         application_type: key.type,
         academic_year: /^\d{4}-\d{2}$/.test(key.academicYear) ? key.academicYear : undefined,
-        declared: key.intake === "" ? {} : { sanctioned_intake: Number(key.intake) },
+        declared: {
+          ...(key.intake === "" ? {} : { sanctioned_intake: Number(key.intake) }),
+          ...(key.accredited === undefined ? {} : { accredited: key.accredited }),
+        },
       }),
   });
 

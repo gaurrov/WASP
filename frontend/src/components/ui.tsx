@@ -34,6 +34,11 @@ const TYPE_CODES: Record<string, string> = {
   extension_of_approval: "EoA",
   increase_in_intake: "IiI",
   new_programme: "NewProg",
+  new_institution: "NewInst",
+  change_of_site: "CoS",
+  merger_of_institutions: "Merger",
+  conversion_to_coed: "CoEd",
+  reduction_in_intake: "RiI",
 };
 
 export function caseRef(app: { id: string; application_type: string; academic_year: string }) {

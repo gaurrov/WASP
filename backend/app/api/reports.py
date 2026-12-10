@@ -26,6 +26,7 @@ from app.api.applications import build_detail, load_application
 from app.api.documents import fetch_bytes
 from app.audit import record_event, verify_chain
 from app.auth import require_roles
+from app.checklists import APPLICATION_TYPES
 from app.db import get_db
 from app.journey import ROUTE_LABELS
 from app.milestones import template_for
@@ -60,6 +61,7 @@ OVERDUE_LISTED = 10
 def filters_from(
     status: ApplicationStatus | None = None,
     route: WorkflowRoute | None = None,
+    application_type: Annotated[str | None, Query(max_length=64)] = None,
     state: Annotated[str | None, Query(max_length=64)] = None,
     region: RegionParam = None,
     date_from: date | None = None,
@@ -67,9 +69,12 @@ def filters_from(
 ) -> reports.Filters:
     if date_from and date_to and date_from > date_to:
         raise HTTPException(status_code=422, detail="The start date is after the end date")
+    if application_type and application_type not in APPLICATION_TYPES:
+        raise HTTPException(status_code=422, detail="Unknown application type")
     return reports.Filters(
         status=status.value if status else None,
         route=route.value if route else None,
+        application_type=application_type or None,
         state=state.strip() if state and state.strip() else None,
         region=region,
         date_from=date_from,

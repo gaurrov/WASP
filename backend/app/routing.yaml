@@ -1,7 +1,8 @@
 # Routing rules: which approval route an application follows. Read by app/routing.py.
 #
 # ILLUSTRATIVE ONLY. Which application types need an EVC visit, and at what intake, is NOT taken
-# from the APH 2024-27 (it is not loaded). Every entry carries a norm_note saying so, and the
+# from the APH 2024-27 (it is not loaded). The type-to-route mapping of every entry, including the
+# five newer types, is illustrative. Every entry carries a norm_note saying so, and the
 # application shows "provisional routing" until an admin verifies the mapping against a clause.
 #
 # Fields
@@ -52,6 +53,20 @@
   norm_note: >
     Illustrative mapping. Not yet verified against the APH 2024-27.
 
+- code: ROUTE-INT-002
+  version: 1
+  status: active
+  priority: 20
+  applies_to:
+    application_type: increase_in_intake
+    when: [{field: accredited, op: eq, value: true}]
+  route: scrutiny_only
+  reason: >
+    The programme is accredited, so the increase in intake is checked on documents alone.
+  norm_note: >
+    Illustrative mapping. Not yet verified against the APH 2024-27. Accreditation is declared by
+    the applicant, not checked by the system.
+
 - code: ROUTE-NEW-001
   version: 1
   status: active
@@ -60,6 +75,61 @@
   route: evc_sac_shc
   reason: >
     A new programme goes through scrutiny, an expert visit and a committee hearing.
+  norm_note: >
+    Illustrative mapping. Not yet verified against the APH 2024-27.
+
+- code: ROUTE-NEWINST-001
+  version: 1
+  status: active
+  priority: 10
+  applies_to: {application_type: new_institution}
+  route: evc_sac_shc
+  reason: >
+    A new institution goes through scrutiny, an expert visit and a committee hearing.
+  norm_note: >
+    Illustrative mapping. Not yet verified against the APH 2024-27.
+
+- code: ROUTE-SITE-001
+  version: 1
+  status: active
+  priority: 10
+  applies_to: {application_type: change_of_site}
+  route: scrutiny_evc
+  reason: >
+    A change of site needs an expert visit to inspect the new location.
+  norm_note: >
+    Illustrative mapping. Not yet verified against the APH 2024-27.
+
+- code: ROUTE-MERGE-001
+  version: 1
+  status: active
+  priority: 10
+  applies_to: {application_type: merger_of_institutions}
+  route: evc_sac_shc
+  reason: >
+    A merger goes through scrutiny, an expert visit and a committee hearing.
+  norm_note: >
+    Illustrative mapping. Not yet verified against the APH 2024-27.
+
+- code: ROUTE-COED-001
+  version: 1
+  status: active
+  priority: 10
+  applies_to: {application_type: conversion_to_coed}
+  route: scrutiny_only
+  reason: >
+    A conversion to co-education is checked on documents alone.
+  norm_note: >
+    Illustrative mapping. Not yet verified against the APH 2024-27.
+
+- code: ROUTE-RED-001
+  version: 1
+  status: active
+  priority: 10
+  applies_to: {application_type: reduction_in_intake}
+  route: scrutiny_only
+  reason: >
+    A reduction in intake is checked on documents alone.
   norm_note: >
     Illustrative mapping. Not yet verified against the APH 2024-27.
 

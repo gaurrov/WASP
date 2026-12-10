@@ -103,6 +103,7 @@ def test_reset_clears_the_outage():
 
 def test_spread_adds_one_case_per_extra_institution_and_is_idempotent(monkeypatch):
     cases: dict[str, list] = {}
+    posted: dict[str, str] = {}
 
     class FakeClient:
         def __init__(self, role):
@@ -114,6 +115,7 @@ def test_spread_adds_one_case_per_extra_institution_and_is_idempotent(monkeypatc
         def post(self, path, json=None, expect=(200, 201, 202)):
             if path == "/applications":
                 cases.setdefault(self.role, []).append({"id": "case"})
+                posted[self.role] = json["application_type"]
                 return {"id": "case"}
             return {}
 
@@ -122,6 +124,11 @@ def test_spread_adds_one_case_per_extra_institution_and_is_idempotent(monkeypatc
     ops.spread()
     ops.spread()
     assert sum(len(v) for v in cases.values()) == 3
+    assert posted == {
+        "institution2": "extension_of_approval",
+        "institution3": "change_of_site",
+        "institution4": "increase_in_intake",
+    }
 
 
 def test_a_failing_spread_is_reported_as_a_failed_rehearsal(monkeypatch, capsys):

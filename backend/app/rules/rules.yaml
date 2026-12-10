@@ -33,6 +33,18 @@
     types. Uses the checklists in app/checklists.py, which are placeholders. Replace them with
     the APH 2024-27 document lists.
 
+- code: DOC-REQ-001
+  version: 3
+  title: All required documents are submitted
+  evaluator: required_documents
+  severity: high
+  internal: true
+  citation_query: list of documents to be uploaded for the application type
+  norm_note: >
+    Same check as version 2, now for every application type. Each type uses its own checklist in
+    app/checklists.py, which is a placeholder. Replace the checklists with the APH 2024-27
+    document lists for each application type.
+
 - code: DOC-TYPE-001
   version: 1
   title: Uploaded documents match their declared type
