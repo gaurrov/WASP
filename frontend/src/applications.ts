@@ -282,12 +282,13 @@ export const submitApplication = (id: string) =>
 export function uploadDocument(
   applicationId: string,
   file: File,
-  opts: { docType?: string; replacesId?: string },
+  opts: { docType?: string; replacesId?: string; undertakingId?: string },
 ) {
   const form = new FormData();
   form.append("file", file);
   if (opts.docType) form.append("doc_type", opts.docType);
   if (opts.replacesId) form.append("replaces_id", opts.replacesId);
+  if (opts.undertakingId) form.append("undertaking_id", opts.undertakingId);
   return api<DocumentInfo>(`/applications/${applicationId}/documents`, {
     method: "POST",
     body: form,
@@ -524,7 +525,13 @@ export interface Workflow {
   clarification: { message: string; finding_ids: string[]; requested_at: string } | null;
   decision: { decision: "approve" | "reject"; reason: string; decided_at: string; appeal_until?: string } | null;
   /** Reviewer advice to the authority. Null for institutions. */
-  recommendation: { recommendation: "approve" | "reject"; reason: string; source: "reviewer" | "committee" } | null;
+  recommendation: {
+    recommendation: "approve" | "reject";
+    reason: string;
+    source: "reviewer" | "committee";
+    /** The committee's own verdict, e.g. supports_with_conditions. */
+    value?: string;
+  } | null;
   appeal: {
     grounds: string;
     filed_at: string;
@@ -551,8 +558,54 @@ export const requestClarification = (applicationId: string, message: string, fin
     finding_ids: findingIds,
   });
 
-export const decideApplication = (applicationId: string, decision: "approve" | "reject", reason: string) =>
-  apiJson<{ status: string }>(`/applications/${applicationId}/decision`, "POST", { decision, reason });
+export const decideApplication = (
+  applicationId: string,
+  decision: "approve" | "reject",
+  reason: string,
+  conditions?: ConditionPayload[],
+) =>
+  apiJson<{ status: string }>(`/applications/${applicationId}/decision`, "POST", {
+    decision,
+    reason,
+    ...(conditions ? { conditions } : {}),
+  });
+
+export interface ConditionPayload {
+  text: string;
+  category: "faculty" | "infrastructure" | "land" | "documents" | "other";
+  due_on: string | null;
+  within_days: number | null;
+  evidence_doc_type: string;
+  severity: "low" | "medium" | "high";
+}
+
+export interface Undertaking {
+  id: string;
+  position: number;
+  text: string;
+  category: string;
+  severity: string;
+  evidence_doc_type: string;
+  due_at: string;
+  state: "open" | "submitted" | "accepted" | "waived" | "overdue";
+  submitted_at: string | null;
+  reviewed_at: string | null;
+  review_note: string | null;
+}
+
+export const fetchUndertakings = (applicationId: string) =>
+  api<Undertaking[]>(`/applications/${applicationId}/undertakings`);
+
+export const reviewUndertaking = (
+  applicationId: string,
+  undertakingId: string,
+  outcome: "accept" | "reject" | "waive",
+  note: string,
+) =>
+  apiJson<Undertaking>(`/applications/${applicationId}/undertakings/${undertakingId}/review`, "POST", {
+    outcome,
+    note,
+  });
 
 export const recommendApplication = (applicationId: string, recommendation: "approve" | "reject", reason: string) =>
   apiJson<{ status: string }>(`/applications/${applicationId}/recommendation`, "POST", { recommendation, reason });

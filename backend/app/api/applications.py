@@ -17,11 +17,12 @@ from app.checklists import APPLICATION_TYPES
 from app.config import get_settings
 from app.db import get_db
 from app.docintel.tasks import enqueue_processing
-from app.models import Alert, Application, Document, ExtractedFact, Institution, User
+from app.models import Alert, Application, Document, ExtractedFact, Institution, Undertaking, User
 from app.models.enums import (
     ApplicationStatus,
     DocumentType,
     ProcessingStatus,
+    UndertakingStatus,
     UserRole,
     WorkflowRoute,
 )
@@ -644,14 +645,27 @@ def upload_document(
     file: Annotated[UploadFile, File()],
     doc_type: Annotated[DocumentType | None, Form()] = None,
     replaces_id: Annotated[uuid.UUID | None, Form()] = None,
+    undertaking_id: Annotated[uuid.UUID | None, Form()] = None,
 ) -> Document:
     application = load_application(db, application_id, user)
+    undertaking: Undertaking | None = None
+    if undertaking_id is not None:  # evidence for a condition of approval
+        undertaking = db.get(Undertaking, undertaking_id, with_for_update=True)
+        if undertaking is None or undertaking.application_id != application.id:
+            raise HTTPException(status_code=404, detail="Condition not found")
+        if (
+            application.status != ApplicationStatus.APPROVED
+            or replaces_id is not None
+            or undertaking.status != UndertakingStatus.OPEN
+        ):
+            raise HTTPException(status_code=409, detail="This condition is not awaiting evidence")
+        doc_type = doc_type or undertaking.evidence_doc_type
     compliance_update = application.status not in EDITABLE_STATUSES and is_compliance_update(
         db, application, replaces_id
     )
     # An appeal can add new evidence (never a replacement) while it is open.
     appeal_upload = application.status == ApplicationStatus.APPEAL_FILED and replaces_id is None
-    if not compliance_update and not appeal_upload:
+    if not compliance_update and not appeal_upload and undertaking is None:
         require_editable(application)
 
     replaced: Document | None = None
@@ -727,6 +741,19 @@ def upload_document(
         sha256=sha256,
         replaces_id=str(replaced.id) if replaced else None,
     )
+    if undertaking is not None:
+        db.flush()
+        undertaking.status = UndertakingStatus.SUBMITTED
+        undertaking.evidence_document_id = doc_id
+        undertaking.submitted_at = datetime.now(UTC)
+        record_event(
+            db,
+            "undertaking_evidence_submitted",
+            application_id=application.id,
+            actor_id=user.id,
+            undertaking_id=str(undertaking.id),
+            document_id=str(doc_id),
+        )
     db.commit()
     enqueue_processing(document.id)
     return document

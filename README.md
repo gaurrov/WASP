@@ -192,6 +192,7 @@ WASP/
 | `panels.py` + `panel_rules.yaml` | EVC visit panels: the versioned rules (provisional, with a `norm_note`), and a pure exact solver that suggests a panel for one case. Hard rules (no conflict, no blocked date, distinct affiliations, monthly load) are never relaxed; soft scores are region, discipline and spare load. Infeasible cases say why. `build_candidates()` is the only DB-touching part | `suggest()`, `validate()`, `active_rules()`, `build_candidates()` |
 | `api/panels.py` + `models/panel.py` + `experts_seed.py` | Expert registry (admin CRUD, audited), suggest / confirm / drop-and-replace for a case in EVC review. Confirming books the visit through the milestone recorder and emails the experts (no login: `notify_email`). Experts are reference data and survive a demo reset | `/experts`, `/applications/{id}/panel/*` |
 | `journey.py` | Where a case is, who holds it, what happens next and by when, all computed from status, audit events, milestones, findings and documents (nothing stored twice): `next_action()` (phrased for the viewer; an institution never hears about staffing), `build_journey()`, `pending_tasks()` (overdue, due this week, later, waiting on others). Admins act only on cases they hold themselves | `next_action()`, `build_journey()`, `pending_tasks()` |
+| `undertakings.py` + `api/undertakings.py` | Conditions of approval: attached to an approval in the decision's own transaction (`create()`), evidenced by the institution against the condition, and accepted, sent back or waived by staff. Overdue is computed on read. Never changes an application's status | `create()`, `state()`, `/applications/{id}/undertakings` |
 | `validity.py` | Certificate validity per current document. A missing, unparseable or low-confidence date is `unreadable`, never `valid` | `document_validity()` |
 | `public.py` + `ratelimit.py` | What the public may learn (allow-listed fields only, approved institutions only, coarse tracking stage) and the per-IP fixed-window rate limit (Redis, injectable store, fails open) | `search_institutions()`, `track()`, `public_rate_limit` |
 | `reports.py` + `regions.py` + `aicte_regions.yaml` | CSV exports (UTF-8 with BOM, fixed columns, cells starting with `=`, `+`, `-`, `@` get a leading quote), the summary behind the Reports page, and the state and region filters. Regions group states under the 8 AICTE regional offices; the mapping is provisional (`version` and `status` in the YAML) and any state no region covers shows as "Unmapped" | `csv_stream()`, `average_days_per_stage()`, `in_state()`, `in_region()`, `region_of()` |
@@ -325,7 +326,7 @@ expiry alert points at** (recorded as `compliance_document_updated`); processing
 | File | Does |
 |---|---|
 | `scenario.py` | The demo story as asserted stages (`draft → submitted → clarification → resubmitted → approved → renewed`), driven through the real HTTP API and worker |
-| `committee.py` | The second story, run after the first: a 300-seat extension whose route is derived as expert visit, claimed by the committee officer, four milestones, advance, approval, notification delivered, and a logged-out lookup that finds the institution (`intake → scrutiny → claimed → visit_booked → milestones → advanced → approved → public`) |
+| `committee.py` | The second story, run after the first: a 300-seat extension whose route is derived as expert visit, claimed by the committee officer, four milestones, advance, approval, notification delivered, and a logged-out lookup that finds the institution (`intake → scrutiny → claimed → visit_booked → milestones → advanced → approved → undertaking → public`) |
 | `client.py` | Minimal API client (per-role login) and polling helper |
 | `ops.py` | `reset` (dev only; keeps users, rules, handbooks), `preflight` (API, migrations, Redis, S3, worker queues, beat heartbeat, OCR, embedding model **offline**, accounts, rules, handbook, demo files), `prefetch`, `metrics` |
 | `__main__.py` | CLI: `python -m app.demo {prefetch,preflight,reset,load,rehearse,metrics}` |
@@ -576,6 +577,7 @@ provides dev defaults.
 | `WASP_EVC_SCHEDULE_DAYS` | `10` | A committee stage's visit or hearing is to be scheduled within this many days of entering it |
 | `WASP_EVC_REPORT_DAYS` | `7` | The visit report is due this many days after the visit |
 | `WASP_MILESTONE_NOTICE_DAYS` | `2` | The committee is alerted this many days before a milestone falls due |
+| `WASP_UNDERTAKING_NOTICE_DAYS` | `14` | Provisional, not an APH norm: an institution is reminded this many days before a condition of approval falls due |
 | `WASP_NOTIFY_INTERVAL_SECONDS` | `60` | How often beat delivers pending messages |
 | `WASP_NOTIFY_BACKOFF_SECONDS` / `_CAP_SECONDS` | `60` / `3600` | First retry delay, doubled each attempt, and its cap |
 | `WASP_NOTIFY_MAX_ATTEMPTS` | `5` | Then the delivery is `dead` until an admin retries it |

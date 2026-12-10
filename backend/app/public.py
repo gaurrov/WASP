@@ -73,6 +73,7 @@ class Approval:
         self.programme = programme if isinstance(programme, str) else None
         self.academic_year = application.academic_year
         self.approved_on = _approval_date(application)
+        self.with_conditions = bool((application.decision or {}).get("conditions"))
 
 
 class PublicInstitutionRow:

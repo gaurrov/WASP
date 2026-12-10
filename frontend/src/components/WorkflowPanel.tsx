@@ -22,6 +22,7 @@ import {
 import { useAuth } from "../auth";
 import { RECOMMENDATION_LABELS, STAGE_TITLES, type Recommendation } from "../milestones";
 import { holderBlock } from "./CaseHolder";
+import { ConditionsEditor, blankCondition, conditionsValid, toPayload, type ConditionDraft } from "./ConditionsEditor";
 import { RecommendationNote, useMilestones } from "./MilestonePanel";
 import { Button, Notice, Panel, Pill, formatDate, formatDateTime, inputClass, isStatus, ownerLabel, statusLabel, textareaClass } from "./ui";
 
@@ -311,23 +312,32 @@ function appealOpen(workflow: Workflow): boolean {
 function AuthorityActions({ app, workflow }: { app: ApplicationDetail; workflow: Workflow }) {
   const { user } = useAuth();
   const invalidate = useInvalidateCase(app.id);
-  const [mode, setMode] = useState<"approve" | "reject" | "revert" | null>(null);
+  const [mode, setMode] = useState<"approve" | "conditions" | "reject" | "revert" | null>(null);
   const [text, setText] = useState("");
+  const [conditions, setConditions] = useState<ConditionDraft[]>([]);
   const [error, setError] = useState<string | null>(null);
   const advice = workflow.recommendation;
   const canDecide = user?.role === "competent_authority";
   // Following the advice needs no reason; departing from it, or reverting, does.
-  const needsReason = mode === "revert" || advice?.recommendation !== mode;
+  const decisionMode = mode === "conditions" ? "approve" : mode;
+  const needsReason = mode === "revert" || advice?.recommendation !== decisionMode;
   const heldBy = holderBlock(app, user);
+  const committeeWithConditions = advice?.value === "supports_with_conditions";
 
   const act = useMutation({
     mutationFn: () =>
       mode === "revert"
         ? transitionStage(app.id, "revert", text)
-        : decideApplication(app.id, mode === "approve" ? "approve" : "reject", text),
+        : decideApplication(
+            app.id,
+            mode === "reject" ? "reject" : "approve",
+            text,
+            mode === "conditions" ? conditions.map(toPayload) : undefined,
+          ),
     onSuccess: () => {
       setMode(null);
       setText("");
+      setConditions([]);
       setTimeout(invalidate, 800);
     },
     onError: (e) => setError(e.message),
@@ -336,6 +346,9 @@ function AuthorityActions({ app, workflow }: { app: ApplicationDetail; workflow:
   const choose = (m: typeof mode) => {
     setMode(mode === m ? null : m);
     setError(null);
+    // The committee's rationale is a starting point only; the authority edits it before saving.
+    if (m === "conditions" && conditions.length === 0)
+      setConditions([blankCondition(committeeWithConditions ? (advice?.reason ?? "") : "")]);
   };
 
   return (
@@ -354,6 +367,9 @@ function AuthorityActions({ app, workflow }: { app: ApplicationDetail; workflow:
             <>
               <Button variant="approve" onClick={() => choose("approve")} disabled={heldBy !== null} aria-pressed={mode === "approve"}>
                 Approve…
+              </Button>
+              <Button variant="stamp" onClick={() => choose("conditions")} disabled={heldBy !== null} aria-pressed={mode === "conditions"}>
+                Approve with conditions…
               </Button>
               <Button variant="danger" onClick={() => choose("reject")} disabled={heldBy !== null} aria-pressed={mode === "reject"}>
                 Reject…
@@ -374,6 +390,16 @@ function AuthorityActions({ app, workflow }: { app: ApplicationDetail; workflow:
             }}
             className="space-y-2 border-t pt-4"
           >
+            {mode === "conditions" && (
+              <>
+                {committeeWithConditions && (
+                  <Notice tone="info" title="The committee supports this with conditions">
+                    Its reason is filled in as the first condition. This text will be visible to the institution once you approve. Edit it before saving.
+                  </Notice>
+                )}
+                <ConditionsEditor value={conditions} onChange={setConditions} />
+              </>
+            )}
             <label className="block">
               <span className="text-sm font-bold">
                 {mode === "revert"
@@ -394,11 +420,17 @@ function AuthorityActions({ app, workflow }: { app: ApplicationDetail; workflow:
             {error && <p className="text-sm text-fail">{error}</p>}
             <Button
               type="submit"
-              variant={mode === "approve" ? "approve" : mode === "reject" ? "danger" : "primary"}
-              disabled={act.isPending}
+              variant={mode === "approve" ? "approve" : mode === "conditions" ? "stamp" : mode === "reject" ? "danger" : "primary"}
+              disabled={act.isPending || (mode === "conditions" && !conditionsValid(conditions))}
               className="w-full"
             >
-              {mode === "revert" ? "Revert the case" : mode === "approve" ? "Approve application" : "Reject application"}
+              {mode === "revert"
+                ? "Revert the case"
+                : mode === "approve"
+                  ? "Approve application"
+                  : mode === "conditions"
+                    ? "Approve with conditions"
+                    : "Reject application"}
             </Button>
           </form>
         )}

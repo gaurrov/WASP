@@ -30,6 +30,7 @@ class PublicApproval(BaseModel):
     programme: str | None
     academic_year: str
     approved_on: date | None
+    with_conditions: bool  # approved subject to conditions; the conditions themselves are not shown
 
 
 class PublicInstitution(BaseModel):
@@ -84,6 +85,7 @@ def _institution(row: public.PublicInstitutionRow) -> PublicInstitution:
                 programme=a.programme,
                 academic_year=a.academic_year,
                 approved_on=a.approved_on,
+                with_conditions=a.with_conditions,
             )
             for a in row.approvals
         ],

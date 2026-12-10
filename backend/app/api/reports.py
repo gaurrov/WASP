@@ -50,6 +50,10 @@ Staff = Annotated[
     User, Depends(require_roles(UserRole.REVIEWER, UserRole.COMMITTEE_OFFICER, UserRole.ADMIN))
 ]
 Admin = Annotated[User, Depends(require_roles(UserRole.ADMIN))]
+CaseReviewer = Annotated[
+    User,
+    Depends(require_roles(UserRole.REVIEWER, UserRole.ADMIN, UserRole.COMPETENT_AUTHORITY)),
+]
 OVERDUE_LISTED = 10
 
 
@@ -463,3 +467,9 @@ def lease_risk_csv(user: Staff, db: DB, filters: FilterParams) -> StreamingRespo
     rows = reports.lease_rows(db, user, filters)
     table = [[row[c] for c in reports.LEASE_COLUMNS] for row in rows]
     return download(db, user, "lease-risk", reports.LEASE_COLUMNS, table, filters.recorded())
+
+
+@router.get("/undertakings.csv")
+def undertakings_csv(user: CaseReviewer, db: DB, filters: FilterParams) -> StreamingResponse:
+    rows = reports.undertaking_rows(db, user, filters)
+    return download(db, user, "undertakings", reports.UNDERTAKING_COLUMNS, rows, filters.recorded())

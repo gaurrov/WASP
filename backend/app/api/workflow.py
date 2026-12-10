@@ -3,7 +3,7 @@ from datetime import UTC, date, datetime
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Response
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator, model_validator
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -25,6 +25,7 @@ from app.models import (
 )
 from app.models.enums import (
     ApplicationStatus,
+    DocumentType,
     ReviewOutcome,
     UserRole,
     WorkflowRoute,
@@ -104,10 +105,38 @@ class RecommendationIn(BaseModel):
     reason: str = Field(min_length=5, max_length=4000)
 
 
+class ConditionIn(BaseModel):
+    """A condition of approval the institution must evidence (see app/undertakings.py)."""
+
+    text: str = Field(min_length=5, max_length=2000)
+    category: Literal["faculty", "infrastructure", "land", "documents", "other"]
+    due_on: date | None = None
+    within_days: int | None = Field(default=None, ge=1, le=730)
+    evidence_doc_type: DocumentType
+    severity: Literal["low", "medium", "high"]
+
+    @model_validator(mode="after")
+    def one_due_field(self) -> "ConditionIn":
+        if (self.due_on is None) == (self.within_days is None):
+            raise ValueError("Give either a due date or a number of days, not both or neither")
+        if self.due_on is not None and self.due_on <= datetime.now(UTC).date():
+            raise ValueError("The due date must be in the future")
+        return self
+
+    @field_validator("evidence_doc_type")
+    @classmethod
+    def evidence_is_institutional(cls, value: DocumentType) -> DocumentType:
+        if value in (DocumentType.EVC_REPORT, DocumentType.UNCLASSIFIED):
+            raise ValueError("Evidence must be a document the institution can upload")
+        return value
+
+
 class DecisionIn(BaseModel):
     decision: Literal["approve", "reject"]
     # Optional when the authority follows the recommendation (the reason is copied from it).
     reason: str = Field(default="", max_length=4000)
+    # Only an approval can carry conditions.
+    conditions: list[ConditionIn] = Field(default_factory=list, max_length=20)
 
 
 class AppealIn(BaseModel):
@@ -386,6 +415,8 @@ def decide(application_id: uuid.UUID, body: DecisionIn, user: Authority, db: DB)
         raise HTTPException(status_code=409, detail="This application is not ready for decision")
     require_waiting_for_reviewer(application)
     require_case_actor(application, user)
+    if body.conditions and body.decision != "approve":
+        raise HTTPException(status_code=422, detail="Only an approval can carry conditions")
     advice = application.recommendation
     agrees = advice is not None and advice["recommendation"] == body.decision
     reason = body.reason.strip()
@@ -415,6 +446,7 @@ def decide(application_id: uuid.UUID, body: DecisionIn, user: Authority, db: DB)
             "type": "decide",
             "decision": body.decision,
             "reason": reason,
+            "conditions": [c.model_dump(mode="json") for c in body.conditions],
             "actor_id": str(user.id),
         },
     )

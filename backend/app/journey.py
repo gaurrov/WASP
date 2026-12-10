@@ -11,16 +11,25 @@ from datetime import date, datetime, timedelta
 from typing import Literal
 
 from pydantic import BaseModel
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from app.checklists import APPLICATION_TYPES
 from app.config import get_settings
 from app.milestones import StageTemplate, day_end, stage_milestones, template_for
-from app.models import Application, CaseMilestone, Document, Institution, User, WorkflowEvent
+from app.models import (
+    Application,
+    CaseMilestone,
+    Document,
+    Institution,
+    Undertaking,
+    User,
+    WorkflowEvent,
+)
 from app.models.enums import (
     ApplicationStatus,
     MilestoneStatus,
+    UndertakingStatus,
     UserRole,
     WorkflowRoute,
 )
@@ -300,6 +309,24 @@ def _institution_action(
                 "act",
             )
     if status == ApplicationStatus.APPROVED:
+        condition = db.scalar(
+            select(Undertaking)
+            .where(
+                Undertaking.application_id == application.id,
+                Undertaking.status == UndertakingStatus.OPEN,
+            )
+            .order_by(Undertaking.due_at)
+            .limit(1)
+        )
+        if condition is not None:
+            sent_back = f" Rejected: {condition.review_note}" if condition.review_note else ""
+            return (
+                f"Meet a condition of approval by {condition.due_at:%d %b %Y}",
+                f"{condition.text}{sent_back}",
+                condition.due_at,
+                [],
+                "act",
+            )
         soonest = next(
             (
                 i
@@ -442,6 +469,23 @@ def _staff_action(
     )
 
 
+REVIEW_ROLES = {UserRole.REVIEWER, UserRole.ADMIN, UserRole.COMPETENT_AUTHORITY}
+
+
+def _submitted_conditions(db: Session, application: Application) -> int:
+    return (
+        db.scalar(
+            select(func.count())
+            .select_from(Undertaking)
+            .where(
+                Undertaking.application_id == application.id,
+                Undertaking.status == UndertakingStatus.SUBMITTED,
+            )
+        )
+        or 0
+    )
+
+
 def next_action(
     db: Session,
     application: Application,
@@ -462,6 +506,18 @@ def next_action(
     if application.status in COMMITTEE_STAGES and blocking:
         template = template_for(application.status.value)
         blocking = [d.label if template and (d := template.get(k)) else k for k in blocking]
+    if application.status == ApplicationStatus.APPROVED and viewer.role in REVIEW_ROLES:
+        submitted = _submitted_conditions(db, application)
+        if submitted:
+            noun = "condition" if submitted == 1 else "conditions"
+            return NextAction(
+                owner=owner,
+                kind="act",
+                action=f"Review evidence for {submitted} {noun} of approval",
+                detail="The institution has sent evidence. Accept it, or send it back with a note.",
+                due_at=None,
+                blocking=[],
+            )
     if application.status in DECIDED:
         kind: Literal["act", "wait", "done"] = "done"
     elif viewer_acts(application, viewer):
@@ -666,11 +722,28 @@ def pending_tasks(db: Session, user: User, now: datetime) -> PendingTasks:
         query = query.where(Application.status.in_(AUTHORITY_STAGES))
     else:
         query = query.where(Application.status != ApplicationStatus.DRAFT)
-    rows = list(db.execute(query.order_by(Application.created_at)))
-    since = waiting_since_map(db, [a for a, _ in rows])
+    # Approved cases whose conditions have evidence to review are work for staff, not history.
+    awaiting = (
+        select(Undertaking.id)
+        .where(
+            Undertaking.application_id == Application.id,
+            Undertaking.status == UndertakingStatus.SUBMITTED,
+        )
+        .exists()
+    )
+    if user.role == UserRole.COMPETENT_AUTHORITY:
+        query = query.where(or_(Application.status.in_(AUTHORITY_STAGES), awaiting))
+    rows = list(
+        db.execute(query.add_columns(awaiting.label("awaiting")).order_by(Application.created_at))
+    )
+    since = waiting_since_map(db, [a for a, *_ in rows])
     buckets: dict[str, list[TaskItem]] = {key: [] for key, _ in GROUPS}
-    for application, institution_name in rows:
-        if application.status in DECIDED and user.role != UserRole.INSTITUTION:
+    for application, institution_name, awaiting_evidence in rows:
+        if (
+            application.status in DECIDED
+            and user.role != UserRole.INSTITUTION
+            and not awaiting_evidence
+        ):
             continue
         if owner_of(application).role == OwnerRole.SYSTEM:
             continue  # the system is working; nobody is waiting on a person

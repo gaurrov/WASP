@@ -12,6 +12,8 @@ Each stage leaves the system where that part of the live demo starts, so `load -
   milestones   visit done, report uploaded, recommendation recorded
   advanced     the committee officer advances the case; the reviewer now holds it
   approved     the reviewer approves; the institution is told; nothing is stuck in the outbox
+  undertaking  the institution evidences the approval's condition; the reviewer accepts it, and the
+               case stays approved
   public       a logged-out visitor finds the institution and tracks the case
 """
 
@@ -37,6 +39,7 @@ STAGES = [
     "milestones",
     "advanced",
     "approved",
+    "undertaking",
     "public",
 ]
 YEAR = "2027-28"  # a different year from the main story, so the public page shows a new approval
@@ -50,6 +53,23 @@ def visit_report() -> bytes:
         (60, 90), "Demonstration visit report (synthetic). Not a real AICTE document.", fontsize=11
     )
     return doc.tobytes()
+
+
+def library_list() -> bytes:
+    doc = pymupdf.open()
+    doc.new_page(width=595, height=842).insert_text(
+        (60, 90), "Demonstration library list (synthetic). Not a real AICTE document.", fontsize=11
+    )
+    return doc.tobytes()
+
+
+CONDITION = {
+    "text": "Add the library titles noted by the committee",
+    "category": "infrastructure",
+    "within_days": 90,
+    "evidence_doc_type": "other",
+    "severity": "medium",
+}
 
 
 @dataclass
@@ -242,9 +262,15 @@ class CommitteeStory:
     def approved(self) -> None:
         self.authority.post(
             f"/applications/{self.app_id}/decision",
-            {"decision": "approve", "reason": "Committee supports with conditions; approved."},
+            {
+                "decision": "approve",
+                "reason": "Committee supports with conditions; approved.",
+                "conditions": [CONDITION],
+            },
         )
         self.wait_status("approved")
+        conditions = self.inst.get(f"/applications/{self.app_id}/undertakings")
+        self.check("the approval carries one condition", len(conditions) == 1, str(conditions))
         messages = wait_until(
             "approval notification",
             lambda: [
@@ -265,12 +291,40 @@ class CommitteeStory:
         box = wait_until("notifications delivered", outbox_clear, timeout=60)
         self.check("nothing gave up", box["counts"]["dead"] == 0)
 
+    def undertaking(self) -> None:
+        condition = self.inst.get(f"/applications/{self.app_id}/undertakings")[0]
+        self.check("the condition is open", condition["state"] == "open", str(condition))
+        self.inst.upload(
+            self.app_id,
+            "library_list.pdf",
+            library_list(),
+            "other",
+            undertaking_id=condition["id"],
+        )
+        sent = self.inst.get(f"/applications/{self.app_id}/undertakings")[0]
+        self.check("the evidence is submitted", sent["state"] == "submitted", str(sent))
+        self.reviewer.post(
+            f"/applications/{self.app_id}/undertakings/{condition['id']}/review",
+            {"outcome": "accept", "note": "Matches the library list."},
+        )
+        accepted = self.inst.get(f"/applications/{self.app_id}/undertakings")[0]
+        self.check("the reviewer accepts it", accepted["state"] == "accepted", str(accepted))
+        self.check("the case stays approved", self.detail()["status"] == "approved")
+        wait_until(
+            "condition notice",
+            lambda: any("condition" in n["title"].lower() for n in self.inst.get("/notifications")),
+        )
+
     def public(self) -> None:
         with httpx.Client(base_url=API, timeout=30) as anon:  # no token: a member of the public
             found = anon.get("/public/institutions", params={"q": "ABC Institute"}).json()
             self.check("public lookup finds the institution", found["total"] == 1)
             years = {a["academic_year"] for a in found["items"][0]["approvals"]}
             self.check("the new approval is public", YEAR in years, str(years))
+            public_year = next(
+                a for a in found["items"][0]["approvals"] if a["academic_year"] == YEAR
+            )
+            self.check("public says it has conditions", public_year["with_conditions"] is True)
             self.check("disclaimer is shown", "not an official" in found["disclaimer"])
             text = json.dumps(found)
             leaked = [w for w in ("finding", "document", "contact_email", "declared") if w in text]

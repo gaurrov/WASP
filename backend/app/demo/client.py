@@ -60,9 +60,17 @@ class Client:
         return self._check(self.http.post(path, json=json), expect)
 
     def upload(
-        self, app_id: str, filename: str, data: bytes, doc_type: str, replaces_id: str | None = None
+        self,
+        app_id: str,
+        filename: str,
+        data: bytes,
+        doc_type: str,
+        replaces_id: str | None = None,
+        undertaking_id: str | None = None,
     ) -> Any:
         form = {"doc_type": doc_type} | ({"replaces_id": replaces_id} if replaces_id else {})
+        if undertaking_id:
+            form["undertaking_id"] = undertaking_id
         res = self.http.post(
             f"/applications/{app_id}/documents",
             files={"file": (filename, data, "application/pdf")},
