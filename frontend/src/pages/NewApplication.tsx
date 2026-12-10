@@ -22,6 +22,7 @@ export default function NewApplication() {
   const [intake, setIntake] = useState("");
   const [faculty, setFaculty] = useState("");
   const [accredited, setAccredited] = useState(false);
+  const [nswsId, setNswsId] = useState("");
 
   const create = useMutation({
     mutationFn: createApplication,
@@ -43,6 +44,7 @@ export default function NewApplication() {
         programme,
         sanctioned_intake: Number(intake),
         faculty_count: Number(faculty),
+        ...(nswsId ? { nsws_id: nswsId.trim() } : {}),
         ...(declaresAccredited ? { accredited } : {}),
       },
     });
@@ -117,6 +119,14 @@ export default function NewApplication() {
                     min={0}
                     value={faculty}
                     onChange={(e) => setFaculty(e.target.value)}
+                    className={inputClass}
+                  />
+                </Field>
+                <Field label="NSWS reference (optional)" hint="Mock lookup only. Letters, digits, hyphens.">
+                  <input
+                    value={nswsId}
+                    onChange={(e) => setNswsId(e.target.value)}
+                    pattern="[A-Za-z0-9-]{6,32}"
                     className={inputClass}
                   />
                 </Field>

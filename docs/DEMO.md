@@ -122,6 +122,17 @@ Use the committee case above, with the visit scheduled for a few days ahead.
 
 `python -m app.demo preflight` reports the outbox backlog and any dead deliveries.
 
+### Optional: mock government integrations (~2 min)
+
+Mock only. Every output and label says so.
+
+| Window | Do | Say |
+|---|---|---|
+| Institution | On **New application**, enter an optional **NSWS reference** (for example `NSW-100200`). | "The lookup is audited. It shows where NSWS would plug in; nothing is sent." |
+| Institution | On a draft case, press **Fetch from DigiLocker (mock)** on the fire NOC. The file is checked like an upload and labelled with its source. | "A fetched certificate goes through the same checks as an upload." |
+| Competent authority | After approval, open **Approval order (PDF)**, then **eSign (mock)**. | "The signature is labelled mock and does not change the status." |
+| Admin | **Notifications > Integrations** shows each adapter's mode and last call. Set `WASP_SANDES_MODE=sandbox`, restart the backend and worker, and approve a case. Sandes fails and the email still arrives. | "Each channel fails on its own; the case is never blocked." |
+
 ### Second run sheet: the expert-visit story (~4 min)
 
 `python -m app.demo load --story committee --stage visit_booked` sets this up: a 300-seat

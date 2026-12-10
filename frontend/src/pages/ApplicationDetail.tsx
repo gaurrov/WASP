@@ -9,6 +9,7 @@ import {
   fetchAIBrief,
   fetchAlerts,
   fetchApplication,
+  fetchFromDigiLocker,
   fetchWorkflow,
   isProcessing,
   submitApplication,
@@ -329,11 +330,24 @@ export default function ApplicationDetail() {
                   item={item}
                   docs={app.documents.filter((d) => d.doc_type === item.doc_type)}
                   upload={
-                    canEdit && (item.multiple || item.document_count === 0) ? (
-                      <FileButton onFiles={onUpload(item.doc_type)} multiple={item.multiple} disabled={busy}>
-                        Upload
-                      </FileButton>
-                    ) : null
+                    <>
+                      {canEdit && (item.multiple || item.document_count === 0) && (
+                        <FileButton onFiles={onUpload(item.doc_type)} multiple={item.multiple} disabled={busy}>
+                          Upload
+                        </FileButton>
+                      )}
+                      {canEdit && DIGILOCKER_MOCK_URIS[item.doc_type] && (
+                        <Button
+                          size="sm"
+                          disabled={busy}
+                          onClick={() =>
+                            run(() => fetchFromDigiLocker(app.id, DIGILOCKER_MOCK_URIS[item.doc_type], item.doc_type))
+                          }
+                        >
+                          Fetch from DigiLocker (mock)
+                        </Button>
+                      )}
+                    </>
                   }
                   renderDoc={(doc) => (
                     <DocumentRow
@@ -405,6 +419,12 @@ const COLLAPSE_OVER = 3;
 
 /** One checklist item and its files. Long groups collapse, but files that need attention
  * (to verify, unreadable, still being read, renewal due) always stay visible. */
+// Mock DigiLocker documents; the backend generates these synthetic files (not real records).
+const DIGILOCKER_MOCK_URIS: Record<string, string> = {
+  fire_noc: "digilocker://mock/tnfrs/fire_noc",
+  land_document: "digilocker://mock/tn-registration/land_document",
+};
+
 function ChecklistGroup({
   item,
   docs,
@@ -517,6 +537,7 @@ function DocumentRow({
       <Link to={`/documents/${doc.id}`} className="font-bold text-link underline underline-offset-2 hover:text-ink-hover">
         {doc.filename}
       </Link>
+      {doc.source && <Pill tone="info">{doc.source}</Pill>}
       <span className="text-muted">
         {doc.page_count != null && `${doc.page_count} page${doc.page_count === 1 ? "" : "s"}, `}v{doc.version}
       </span>

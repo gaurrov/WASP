@@ -1,4 +1,5 @@
 from functools import lru_cache
+from typing import Literal
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -76,6 +77,23 @@ class Settings(BaseSettings):
     llm_enabled: bool = False
     llm_model_id: str = ""
     llm_max_new_tokens: int = 220
+
+    # Government integrations. "mock" is offline and deterministic. "sandbox" and "production" have
+    # no real client yet: they raise "not configured" (no base URL and key) or "pending onboarding".
+    nsws_mode: Literal["mock", "sandbox", "production"] = "mock"
+    digilocker_mode: Literal["mock", "sandbox", "production"] = "mock"
+    esign_mode: Literal["mock", "sandbox", "production"] = "mock"
+    sandes_mode: Literal["off", "mock", "sandbox", "production"] = "off"
+    nsws_base_url: str = ""
+    nsws_api_key: str = ""
+    digilocker_base_url: str = ""
+    digilocker_api_key: str = ""
+    esign_base_url: str = ""
+    esign_api_key: str = ""
+    sandes_base_url: str = ""
+    sandes_api_key: str = ""
+    integration_calls_per_minute: int = 30
+    integration_timeout_seconds: int = 10  # for future real clients; the mocks never wait
 
 
 @lru_cache

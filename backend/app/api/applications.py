@@ -2,6 +2,7 @@ import hashlib
 import re
 import uuid
 from datetime import UTC, datetime
+from io import BytesIO
 from pathlib import PurePath
 from typing import Annotated
 
@@ -17,6 +18,7 @@ from app.checklists import APPLICATION_TYPES
 from app.config import get_settings
 from app.db import get_db
 from app.docintel.tasks import enqueue_processing
+from app.integrations import RateLimited, call, digilocker, nsws
 from app.models import Alert, Application, Document, ExtractedFact, Institution, Undertaking, User
 from app.models.enums import (
     ApplicationStatus,
@@ -43,6 +45,7 @@ from app.regions import (
     load_regions,
     normalise_state,
     region_of,
+    state_label,
 )
 from app.routing import derive_route
 from app.storage import get_s3
@@ -88,6 +91,7 @@ class DeclaredValues(BaseModel):
     sanctioned_intake: int = Field(ge=0, le=10_000)
     faculty_count: int = Field(ge=0, le=10_000)
     accredited: bool | None = None  # only for types that declare it; see ApplicationType.declares
+    nsws_id: str | None = Field(None, pattern=r"^[A-Za-z0-9-]{6,32}$")  # optional, mock lookup
 
 
 class ApplicationCreate(BaseModel):
@@ -136,6 +140,7 @@ class DocumentOut(BaseModel):
     detected_doc_type: DocumentType | None
     detection_confidence: float | None
     ocr_used: bool | None
+    source: str | None = None
     created_at: datetime
     fact_count: int = 0
     low_confidence_count: int = 0
@@ -444,6 +449,17 @@ def create_application(body: ApplicationCreate, user: InstitutionUser, db: DB) -
         reason=decision.reason,
         provisional=decision.provisional,
     )
+    if declared.get("nsws_id"):  # audited; a failed lookup never blocks the case
+        call(
+            db,
+            "nsws",
+            "lookup",
+            nsws.lookup,
+            application_id=application.id,
+            actor_id=user.id,
+            nsws_id=declared["nsws_id"],
+            institution_id=user.institution_id,
+        )
     db.commit()
     return build_detail(db, application, user)
 
@@ -587,7 +603,7 @@ def get_applications_analytics(
         st = by_state.setdefault(
             key,
             {
-                "state": (state or "").strip() or "Unspecified",
+                "state": state_label(state),
                 "total": 0,
                 "pending": 0,
                 "approved": 0,
@@ -661,6 +677,30 @@ def upload_document(
     replaces_id: Annotated[uuid.UUID | None, Form()] = None,
     undertaking_id: Annotated[uuid.UUID | None, Form()] = None,
 ) -> Document:
+    return _store_upload(
+        application_id,
+        user,
+        db,
+        file=file,
+        doc_type=doc_type,
+        replaces_id=replaces_id,
+        undertaking_id=undertaking_id,
+        source=None,
+    )
+
+
+def _store_upload(
+    application_id: uuid.UUID,
+    user: User,
+    db: Session,
+    *,
+    file: UploadFile,
+    doc_type: DocumentType | None,
+    replaces_id: uuid.UUID | None,
+    undertaking_id: uuid.UUID | None,
+    source: str | None,
+) -> Document:
+    """Shared by uploads and DigiLocker fetches. `source` is server-chosen, never the filename."""
     application = load_application(db, application_id, user)
     undertaking: Undertaking | None = None
     if undertaking_id is not None:  # evidence for a condition of approval
@@ -719,7 +759,8 @@ def upload_document(
 
     doc_id = uuid.uuid4()
     filename = safe_filename(file.filename)
-    key = f"applications/{application.id}/{doc_id}/{filename}"
+    folder = f"{application.id}/digilocker" if source == "digilocker" else str(application.id)
+    key = f"applications/{folder}/{doc_id}/{filename}"
     get_s3().put_object(
         Bucket=get_settings().s3_bucket,
         Key=key,
@@ -771,6 +812,59 @@ def upload_document(
     db.commit()
     enqueue_processing(document.id)
     return document
+
+
+class DigiLockerFetch(BaseModel):
+    uri: str = Field(min_length=1, max_length=255)
+    doc_type: DocumentType
+
+
+@router.post(
+    "/applications/{application_id}/documents/digilocker",
+    response_model=DocumentOut,
+    status_code=201,
+)
+def fetch_digilocker_document(
+    application_id: uuid.UUID, body: DigiLockerFetch, user: InstitutionUser, db: DB
+) -> Document:
+    """Mock DigiLocker fetch. The bytes then go through the normal upload path and its checks."""
+    application = load_application(db, application_id, user)
+    require_editable(application)
+    try:
+        fetched = call(
+            db,
+            "digilocker",
+            "fetch",
+            digilocker.fetch,
+            application_id=application.id,
+            actor_id=user.id,
+            institution_id=application.institution_id,
+            raise_on_limit=True,
+            uri=body.uri,
+        )
+    except RateLimited:
+        db.commit()  # keeps the refused attempt in the audit log
+        raise HTTPException(
+            status_code=429,
+            detail="Too many requests to the DigiLocker mock; try again in a minute.",
+        ) from None
+    if fetched is None:
+        db.commit()  # keeps the failed attempt in the audit log
+        raise HTTPException(status_code=502, detail="DigiLocker (mock) did not return a document")
+    file = UploadFile(
+        file=BytesIO(fetched["data"]),
+        filename=f"digilocker_{fetched['issuer']}_{body.doc_type.value}.pdf",
+    )
+    return _store_upload(
+        application_id,
+        user,
+        db,
+        file=file,
+        doc_type=body.doc_type,
+        replaces_id=None,
+        undertaking_id=None,
+        source="digilocker",
+    )
 
 
 @router.delete("/applications/{application_id}/documents/{document_id}", status_code=204)

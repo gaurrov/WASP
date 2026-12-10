@@ -172,7 +172,7 @@ def faculty_list(roster: list[dict]) -> tuple[bytes, dict]:
             for f in roster
         ],
     }
-    return doc.tobytes(), expected
+    return doc.tobytes(no_new_id=True), expected
 
 
 def qualification_certificate(f: dict, printed_name: str) -> tuple[bytes, dict]:
@@ -195,7 +195,7 @@ def qualification_certificate(f: dict, printed_name: str) -> tuple[bytes, dict]:
         "university": f["university"],
         "awarded_on": f["awarded_on"].isoformat(),
     }
-    return doc.tobytes(), expected
+    return doc.tobytes(no_new_id=True), expected
 
 
 def appointment_letter(f: dict, ref: str) -> tuple[bytes, dict]:
@@ -217,7 +217,7 @@ def appointment_letter(f: dict, ref: str) -> tuple[bytes, dict]:
         "designation": f["designation"],
         "date_of_joining": f["joined_on"].isoformat(),
     }
-    return doc.tobytes(), expected
+    return doc.tobytes(no_new_id=True), expected
 
 
 def fire_noc(today: date) -> tuple[bytes, dict]:
@@ -241,7 +241,7 @@ def fire_noc(today: date) -> tuple[bytes, dict]:
         "valid_until": valid.isoformat(),
         "issuing_authority": "Divisional Fire Officer, Chennai South",
     }
-    return doc.tobytes(), expected
+    return doc.tobytes(no_new_id=True), expected
 
 
 def building_certificate() -> tuple[bytes, dict]:
@@ -262,7 +262,7 @@ def building_certificate() -> tuple[bytes, dict]:
         "built_up_area_sqm": 12450,
         "issued_on": "2019-06-03",
     }
-    return doc.tobytes(), expected
+    return doc.tobytes(no_new_id=True), expected
 
 
 def land_document(lease_expiry: date | None = None) -> tuple[bytes, dict]:
@@ -284,7 +284,7 @@ def land_document(lease_expiry: date | None = None) -> tuple[bytes, dict]:
             "area_acres": 12.5,
             "tenure": "sale",
         }
-        return doc.tobytes(), expected
+        return doc.tobytes(no_new_id=True), expected
     start = date(lease_expiry.year - 30, lease_expiry.month, min(lease_expiry.day, 28))
     p.center("LEASE DEED", 16, gap=20)
     p.text("Lessor: Sample Land Owners Ltd", 11)
@@ -302,7 +302,7 @@ def land_document(lease_expiry: date | None = None) -> tuple[bytes, dict]:
         "lease_start": start.isoformat(),
         "lease_expiry": lease_expiry.isoformat(),
     }
-    return doc.tobytes(), expected
+    return doc.tobytes(no_new_id=True), expected
 
 
 def lab_inventory(rng: random.Random) -> tuple[bytes, dict]:
@@ -325,7 +325,7 @@ def lab_inventory(rng: random.Random) -> tuple[bytes, dict]:
     p.rule()
     p.text(f"Total Items: {total}", 11, bold=True)
     expected = {"lab_name": "Computer Networks Lab", "total_items": total}
-    return doc.tobytes(), expected
+    return doc.tobytes(no_new_id=True), expected
 
 
 def generate(out: Path, today: date, seed: int = 7) -> list[Generated]:

@@ -54,3 +54,18 @@ export const attemptDelivery = (id: string) =>
   api<Delivery>(`/notifications/deliveries/${id}/attempt`, { method: "POST" });
 export const setMailboxOutage = (broken: boolean) =>
   apiJson<{ outage_simulated: boolean }>("/notifications/dev-mailbox/outage", "POST", { broken });
+
+export interface IntegrationStatus {
+  adapter: string;
+  label: string;
+  mode: string;
+  configured: boolean;
+  last_call: { at: string; op: string; outcome: string; error: string | null } | null;
+}
+
+export interface Integrations {
+  adapters: IntegrationStatus[];
+  notice: string;
+}
+
+export const fetchIntegrations = () => api<Integrations>("/integrations/status");

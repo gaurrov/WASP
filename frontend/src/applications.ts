@@ -42,6 +42,7 @@ export interface DeclaredValues {
   sanctioned_intake: number;
   faculty_count: number;
   accredited?: boolean;
+  nsws_id?: string;
 }
 
 export interface DocumentInfo {
@@ -58,6 +59,8 @@ export interface DocumentInfo {
   detected_doc_type: string | null;
   detection_confidence: number | null;
   ocr_used: boolean | null;
+  /** Where a file came from, e.g. a mock DigiLocker fetch. Null for uploads. */
+  source: string | null;
   created_at: string;
   fact_count: number;
   low_confidence_count: number;
@@ -303,6 +306,13 @@ export function uploadDocument(
   });
 }
 
+/** A mock DigiLocker fetch: the server stores the bytes like an upload. */
+export const fetchFromDigiLocker = (applicationId: string, uri: string, docType: string) =>
+  apiJson<DocumentInfo>(`/applications/${applicationId}/documents/digilocker`, "POST", {
+    uri,
+    doc_type: docType,
+  });
+
 export const deleteDocument = (applicationId: string, documentId: string) =>
   api<void>(`/applications/${applicationId}/documents/${documentId}`, { method: "DELETE" });
 
@@ -328,10 +338,10 @@ export const humanize = (s: string) => s.replaceAll("_", " ").replace(/^./, (c) 
 /** Sentence-case text for an enum value, keeping acronyms (EVC, SAC/SHC) intact. */
 export const lowerFirst = (s: string) => (/^[A-Z]{2}/.test(s) ? s : s.replace(/^./, (c) => c.toLowerCase()));
 
-/** Opens a document in a new tab. Fetches with the bearer token, since a plain link can't. */
-export async function openDocument(documentId: string): Promise<void> {
+/** Opens a file in a new tab. Fetches with the bearer token, since a plain link can't. */
+async function openAuthorised(path: string): Promise<void> {
   const tab = window.open("", "_blank"); // open synchronously so popup blockers allow it
-  const res = await fetch(`/api/documents/${documentId}/content`, {
+  const res = await fetch(`/api/${path}`, {
     headers: { Authorization: `Bearer ${tokenStore.get()}` },
   });
   if (!res.ok || !tab) {
@@ -340,6 +350,19 @@ export async function openDocument(documentId: string): Promise<void> {
   }
   tab.location.href = URL.createObjectURL(await res.blob());
 }
+
+export const openDocument = (documentId: string) => openAuthorised(`documents/${documentId}/content`);
+
+/** The approval order PDF (mock layout, not an official record). */
+export const openApprovalOrder = (applicationId: string) =>
+  openAuthorised(`applications/${applicationId}/approval-order.pdf`);
+
+/** Mock eSign of an approved decision. Records a signature; never changes the status. */
+export const signApprovalOrder = (applicationId: string) =>
+  api<{ esign: NonNullable<Workflow["decision"]>["esign"] }>(
+    `/applications/${applicationId}/approval-order/esign`,
+    { method: "POST" },
+  );
 
 // --- Findings ---------------------------------------------------------------------------
 
@@ -531,7 +554,13 @@ export interface Workflow {
   rechecked: string[];
   total_rules: number;
   clarification: { message: string; finding_ids: string[]; requested_at: string } | null;
-  decision: { decision: "approve" | "reject"; reason: string; decided_at: string; appeal_until?: string } | null;
+  decision: {
+    decision: "approve" | "reject";
+    reason: string;
+    decided_at: string;
+    appeal_until?: string;
+    esign?: { mock: true; certificate: { subject: string; serial: string; issuer: string } };
+  } | null;
   /** Reviewer advice to the authority. Null for institutions. */
   recommendation: {
     recommendation: "approve" | "reject";

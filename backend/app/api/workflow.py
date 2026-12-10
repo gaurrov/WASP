@@ -1,3 +1,5 @@
+import hashlib
+import json
 import uuid
 from datetime import UTC, date, datetime
 from typing import Annotated, Any, Literal
@@ -7,11 +9,13 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app import approval_order
 from app.agents import draft_clarification_notice, summarize_case_findings
 from app.api.applications import InstitutionUser, load_application, require_case_actor
 from app.audit import record_event
 from app.auth import CurrentUser, require_roles
 from app.db import get_db
+from app.integrations import call, esign
 from app.milestones import ensure_stage_milestones, missing_milestones
 from app.models import (
     Application,
@@ -451,6 +455,47 @@ def decide(application_id: uuid.UUID, body: DecisionIn, user: Authority, db: DB)
         },
     )
     return {"status": "queued"}
+
+
+@router.get("/applications/{application_id}/approval-order.pdf")
+def get_approval_order(application_id: uuid.UUID, user: CurrentUser, db: DB) -> Response:
+    application = load_application(db, application_id, user)
+    if application.status != ApplicationStatus.APPROVED:
+        raise HTTPException(status_code=409, detail="Only an approved case has an approval order")
+    return Response(approval_order.render(application), media_type="application/pdf")
+
+
+@router.post("/applications/{application_id}/approval-order/esign")
+def esign_approval_order(application_id: uuid.UUID, user: Authority, db: DB) -> dict[str, Any]:
+    """Mock eSign of the decision. It records a signature only and never changes the status."""
+    # Row lock, no eager join: two signings of one case can't both pass the "already signed" check.
+    db.execute(select(Application.id).where(Application.id == application_id).with_for_update())
+    application = load_application(db, application_id, user)
+    if application.status != ApplicationStatus.APPROVED or application.decision is None:
+        raise HTTPException(status_code=409, detail="Only an approved case can be signed")
+    if "esign" in application.decision:
+        raise HTTPException(status_code=409, detail="This approval order is already signed")
+    require_case_actor(application, user)
+    decision = application.decision
+    payload = json.dumps(decision, sort_keys=True, separators=(",", ":"), default=str)
+    digest = hashlib.sha256(payload.encode()).hexdigest()
+    signed = call(
+        db,
+        "esign",
+        "sign",
+        esign.sign,
+        application_id=application.id,
+        actor_id=user.id,
+        institution_id=application.institution_id,
+        payload_sha256=digest,
+        signer=user.full_name,
+    )
+    if signed is None:
+        db.commit()  # keeps the failed attempt in the audit log
+        raise HTTPException(status_code=502, detail="eSign (mock) did not sign the approval order")
+    application.decision = {**decision, "esign": {**signed, "payload_sha256": digest}}
+    db.commit()
+    return {"esign": application.decision["esign"]}
 
 
 @router.post("/applications/{application_id}/appeal", status_code=202)
