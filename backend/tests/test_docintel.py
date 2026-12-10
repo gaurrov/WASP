@@ -5,6 +5,8 @@ import pytest
 from app import synthetic
 from app.docintel.dates import parse_date
 from app.docintel.evaluate import evaluate
+from app.docintel.pipeline import process
+from app.models.enums import DocumentType
 
 TODAY = date(2026, 10, 27)
 
@@ -48,3 +50,11 @@ def test_poor_scan_is_flagged_not_trusted(evaluation):
     poor = {k: v for k, v in evaluation["fields"].items() if "scanned-poor" in k}
     assert sum(v[1] for v in poor.values()) >= 1  # at least one field routed to review
     assert sum(v[2] for v in poor.values()) == 0  # and none silently wrong
+
+
+def test_lease_deed_fields_are_read():
+    data, expected = synthetic.land_document(date(2031, 5, 10))
+    result = process(data, "application/pdf", DocumentType.LAND_DOCUMENT)
+    got = {f.name: f.value for f in result.fields}
+    assert {k: got.get(k) for k in expected} == expected
+    assert "valid_until" not in got  # a lease must not trigger the certificate expiry alert

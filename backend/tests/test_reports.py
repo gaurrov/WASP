@@ -11,6 +11,7 @@ from app.models import Institution, NotificationDelivery, User
 from app.models.enums import DeliveryStatus, UserRole
 from app.notifications.delivery import attempt_now
 from tests.conftest import auth_headers
+from tests.test_lease import submit_leased_case
 from tests.test_queues import advance, clear_scrutiny, create, submit
 from tests.test_workflow import get, post
 
@@ -231,3 +232,25 @@ def test_trying_a_failed_delivery_early_counts_attempts_until_it_is_dead(
     monkeypatch.setattr(get_settings(), "env", "prod")
     assert post(client, admin, f"notifications/deliveries/{delivery.id}/attempt").status_code == 403
     assert get(client, admin, "notifications/outbox")["counts"]["dead"] == 1
+
+
+def test_lease_risk_register_is_staff_only_and_exportable(client, make_user, world):
+    institution, app_id = submit_leased_case(client, make_user, 150)
+    (row,) = client.get("/api/reports/lease-risk", headers=auth_headers(world["reviewer"])).json()
+    assert row["application_id"] == app_id and row["tier"] == "within_180"
+    assert row["programme"] == "B.E. Computer Science" and row["course_years"] == 4
+
+    denied = client.get("/api/reports/lease-risk", headers=auth_headers(institution))
+    assert denied.status_code == 403
+
+    (line,) = table(export(client, world["reviewer"], "lease-risk.csv"))
+    assert line["tier"] == "within_180"
+    (event,) = _exports()
+    assert event.payload["report"] == "lease-risk"
+
+
+def test_lease_risk_skips_cases_without_a_land_document(client, make_user, world):
+    submit_leased_case(client, make_user, 150)
+    case(client, world, "No land")  # no land document, so nothing to assess
+    rows = client.get("/api/reports/lease-risk", headers=auth_headers(world["reviewer"])).json()
+    assert [r["tier"] for r in rows] == ["within_180"]

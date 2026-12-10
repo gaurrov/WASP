@@ -93,3 +93,19 @@ export async function downloadReport(path: string, params: Record<string, string
   URL.revokeObjectURL(link.href);
   return Number(res.headers.get("x-row-count") ?? 0);
 }
+
+export interface LeaseRisk {
+  application_id: string;
+  reference: string;
+  institution: string;
+  aicte_id: string | null;
+  programme: string | null;
+  lease_expiry: string | null;
+  course_years: number | null;
+  last_safe_admission: string | null;
+  days_remaining: number | null;
+  tier: string;
+}
+
+export const fetchLeaseRisk = (f: ReportFilters) =>
+  api<LeaseRisk[]>(`/reports/lease-risk${query({ ...f })}`);

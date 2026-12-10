@@ -227,7 +227,7 @@ def is_compliance_update(
         db.scalar(
             select(Alert.id).where(
                 Alert.application_id == application.id,
-                Alert.alert_type == "certificate_expiry",
+                Alert.alert_type.in_(("certificate_expiry", "lease_cliff")),
                 Alert.status.in_(OPEN_ALERTS),
                 Alert.details["document_id"].astext == str(replaces_id),
             )

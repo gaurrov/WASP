@@ -119,6 +119,19 @@ SPECS: dict[DocumentType, list[FieldSpec]] = {
             rf"(?:Date of Registration|Registered on|Dated)\s*[:-]?\s*(?P<v>{D})",
             _date,
         ),
+        FieldSpec("tenure", r"\b(?P<v>sale|lease)\s+deed\b", lambda raw: raw.lower()),
+        FieldSpec("lessor", r"Lessor\s*[:-]\s*(?P<v>.+)$"),
+        FieldSpec(
+            "lease_start",
+            rf"Lease\s*(?:Commencement|Start)(?:\s*Date)?\s*[:-]?\s*(?P<v>{D})",
+            _date,
+        ),
+        # Not named valid_until: that would pull land documents into the certificate_expiry alert.
+        FieldSpec(
+            "lease_expiry",
+            rf"Lease\s*(?:Expiry|End)(?:\s*Date)?\s*[:-]?\s*(?P<v>{D})",
+            _date,
+        ),
     ],
     DocumentType.QUALIFICATION_CERTIFICATE: [
         FieldSpec(

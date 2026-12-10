@@ -17,7 +17,15 @@ import {
   inputClass,
 } from "../components/ui";
 import { IntegrityCheck } from "../components/WorkflowPanel";
-import { downloadReport, fetchAuditLog, fetchSummary, type ReportFilters } from "../reports";
+import { Link } from "react-router";
+import {
+  downloadReport,
+  fetchAuditLog,
+  fetchLeaseRisk,
+  fetchSummary,
+  type LeaseRisk,
+  type ReportFilters,
+} from "../reports";
 
 const STATUSES = [
   ["needs_review", "Scrutiny"],
@@ -104,6 +112,7 @@ export default function ReportsPage() {
         />
       )}
       {summary.data && summary.data.applications > 0 && <SummaryView data={summary.data} />}
+      {summary.data && summary.data.applications > 0 && <LeaseRiskPanel filters={filters} />}
       {user?.role === "admin" && <AuditLog />}
     </Layout>
   );
@@ -134,6 +143,9 @@ function Downloads({ filters }: { filters: ReportFilters }) {
         </Button>
         <Button onClick={() => run("alerts.csv", "Alerts")} disabled={!!busy}>
           <Download size={15} aria-hidden /> Alerts (CSV)
+        </Button>
+        <Button onClick={() => run("lease-risk.csv", "Land lease risk")} disabled={!!busy}>
+          <Download size={15} aria-hidden /> Land lease risk (CSV)
         </Button>
       </div>
       <p className="mt-2 text-[13px] text-muted">Files open in Excel with accents intact. Text that looks like a formula is saved as plain text.</p>
@@ -237,6 +249,62 @@ function SummaryView({ data }: { data: NonNullable<ReturnType<typeof useQuery<Aw
 // --- Admin audit log ---------------------------------------------------------------------
 
 const LIMIT = 25;
+
+const LEASE_TIER_LABEL: Record<string, string> = {
+  breached: "Cliff passed",
+  ok: "Covers the course",
+  unreadable: "Check the expiry date",
+  unknown: "Check the tenure",
+  unknown_course: "Course length not set",
+};
+
+function leaseLabel(row: LeaseRisk): string {
+  if (row.tier.startsWith("within_")) {
+    return `${row.days_remaining} ${row.days_remaining === 1 ? "day" : "days"} to the cliff`;
+  }
+  return LEASE_TIER_LABEL[row.tier] ?? row.tier;
+}
+
+function LeaseRiskPanel({ filters }: { filters: ReportFilters }) {
+  const lease = useQuery({
+    queryKey: ["reports", "lease-risk", filters],
+    queryFn: () => fetchLeaseRisk(filters),
+  });
+  if (!lease.data) return null;
+  if (lease.data.length === 0) {
+    return (
+      <Panel title="Land lease risk" className="mb-8">
+        <p className="px-5 py-4 text-muted">No case on leased land.</p>
+      </Panel>
+    );
+  }
+  return (
+    <Panel title="Land lease risk, nearest the cliff first" className="mb-8">
+      <p className="px-5 pt-3 text-sm text-muted">
+        Provisional: the course lengths are a working table, not yet verified against the handbook.
+      </p>
+      <ul className="divide-y">
+        {lease.data.map((row) => (
+          <li key={row.application_id} className="flex flex-wrap items-baseline justify-between gap-2 px-5 py-3">
+            <span>
+              <Link to={`/applications/${row.application_id}`} className="font-bold underline">
+                {row.reference}
+              </Link>
+              , {row.institution}
+              <span className="text-sm text-muted">
+                {" "}({row.programme ?? "no programme"}, last safe admission{" "}
+                {row.last_safe_admission ? formatDate(row.last_safe_admission) : "unknown"})
+              </span>
+            </span>
+            <Pill tone={row.tier === "breached" ? "fail" : row.tier === "ok" ? "pass" : "review"}>
+              {leaseLabel(row)}
+            </Pill>
+          </li>
+        ))}
+      </ul>
+    </Panel>
+  );
+}
 
 function AuditLog() {
   const [actor, setActor] = useState("");

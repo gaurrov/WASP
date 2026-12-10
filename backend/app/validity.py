@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 
 from app.config import get_settings
 from app.docintel.fields import SPECS
+from app.lease import assess, lease_facts, rule_params
 from app.models import Application, Document, ExtractedFact
 from app.models.enums import DocumentType, ProcessingStatus
 
@@ -44,6 +45,7 @@ class ValidityItem:
     page: int | None
     read_as: str | None  # what the reader saw, when it can't be trusted
     note: str
+    provisional: bool = False  # the course length comes from a working table, not the APH
 
 
 def label_for(doc_type: DocumentType) -> str:
@@ -101,6 +103,47 @@ def classify(fact: ExtractedFact | None, doc: Document, today: date) -> Validity
     )
 
 
+def lease_item(
+    db: Session, application: Application, docs: list[Document], today: date
+) -> ValidityItem | None:
+    """The land lease, judged by the last admission date it still covers (owned land: none)."""
+    land = next((d for d in docs if d.doc_type == DocumentType.LAND_DOCUMENT), None)
+    facts = lease_facts(db, [application.id]).get(application.id, {})
+    lease = assess(
+        application.declared.get("programme"),
+        facts,
+        rule_params(db),
+        today,
+        get_settings().low_confidence_threshold,
+    )
+    if land is None or lease is None:
+        return None
+    if lease.tier == "breached":
+        status = Validity.EXPIRED
+    elif lease.tier.startswith("within_"):
+        status = Validity.EXPIRING
+    elif lease.tier == "ok":
+        status = Validity.VALID
+    else:
+        status = Validity.UNREADABLE
+    readable = status is not Validity.UNREADABLE
+    fact = lease.expiry_fact
+    return ValidityItem(
+        document_id=land.id,
+        doc_type=land.doc_type,
+        label="Land lease (latest admission covered)",
+        filename=land.filename,
+        status=status,
+        valid_until=lease.t_cliff if readable else None,
+        days_remaining=lease.days_remaining if readable else None,
+        fact_id=fact.id if fact else None,
+        page=fact.page if fact else None,
+        read_as=None,
+        note=lease.note,
+        provisional=True,
+    )
+
+
 def document_validity(db: Session, application: Application, today: date) -> list[ValidityItem]:
     """Every current document that carries (or should carry) a validity date, soonest first."""
     docs = list(
@@ -123,5 +166,7 @@ def document_validity(db: Session, application: Application, today: date) -> lis
         for d in docs
         if d.doc_type in VALIDITY_TYPES or d.id in facts
     ]
+    if lease := lease_item(db, application, docs, today):
+        items.append(lease)
     order = {Validity.EXPIRED: 0, Validity.UNREADABLE: 1, Validity.EXPIRING: 2, Validity.VALID: 3}
     return sorted(items, key=lambda i: (order[i.status], i.days_remaining or 0))

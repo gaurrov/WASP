@@ -50,7 +50,8 @@ export default function AlertCard({ alert, variant = "card" }: { alert: Alert; v
     },
   });
 
-  const renewal = alert.alert_type === "certificate_expiry" && alert.application_id && !isStaff && open;
+  const renewable = ["certificate_expiry", "lease_cliff"].includes(alert.alert_type);
+  const renewal = renewable && alert.application_id && !isStaff && open;
 
   if (variant === "row") {
     return (

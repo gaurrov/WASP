@@ -98,3 +98,19 @@
   norm_note: >
     Assumes APH requires a valid fire safety NOC for the premises. Verify the clause and whether
     validity is judged on the application date or the academic year.
+
+- code: LAND-LEASE-001
+  version: 1
+  title: Land lease outlasts the longest course a new student will take
+  evaluator: lease_covers_course_duration
+  severity: high
+  internal: false
+  params:
+    course_years: {be: 4, btech: 4, barch: 5, me: 2, mtech: 2, mba: 2, mca: 2, diploma: 3}
+    warning_days: [365, 180, 90]
+  required_evidence: [land_document.lease_expiry, land_document.tenure]
+  citation_query: land lease period minimum years institution leased land
+  norm_note: >
+    Provisional. Course lengths are a working table, not taken from the APH. Whether APH
+    requires the lease to cover the full course for a newly admitted student, and the
+    relevant clause, are unverified; APH 2024-27 is not loaded. Verify before relying on it.

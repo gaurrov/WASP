@@ -19,7 +19,7 @@ import json
 import tempfile
 import time
 from dataclasses import dataclass, field
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
 import httpx
@@ -93,8 +93,17 @@ class CommitteeStory:
             folder = Path(tmp)
             synthetic.generate(folder, date.today())
             manifest = json.loads((folder / "manifest.json").read_text())
+            # The campus is leased, and its last safe admission falls 150 days out (within_180).
+            cliff = date.today() + timedelta(days=150)
+            lease = synthetic.land_document(cliff.replace(year=cliff.year + 4))[0]
             files = [
-                (m["file"], m["doc_type"], (folder / m["file"]).read_bytes())
+                (
+                    m["file"],
+                    m["doc_type"],
+                    lease
+                    if m["doc_type"] == "land_document"
+                    else (folder / m["file"]).read_bytes(),
+                )
                 for m in manifest["documents"]
                 if not m.get("scanned")  # no OCR: this story is about the committee, not extraction
             ]
@@ -203,6 +212,11 @@ class CommitteeStory:
             ],
         )
         self.check("institution was told", bool(messages))
+        leased = self.reviewer.get("/reports/lease-risk")
+        row = next((r for r in leased if r["application_id"] == self.app_id), None)
+        self.check("lease is in the within-180 tier", bool(row and row["tier"] == "within_180"))
+        cliff = self.inst.get("/alerts", status="all")
+        self.check("lease cliff alert raised", any(a["alert_type"] == "lease_cliff" for a in cliff))
 
         def outbox_clear() -> dict | None:
             box = self.admin.get("/notifications/outbox")

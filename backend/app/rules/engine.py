@@ -17,7 +17,7 @@ from app.models import (
 )
 from app.models.enums import DocumentType, FindingStatus, RuleStatus, Severity
 from app.rag.search import hybrid_search
-from app.rules.context import EvalContext, Result
+from app.rules.context import EvalContext, Result, academic_year_start
 from app.rules.evaluators import EVALUATORS
 
 RULES_FILE = Path(__file__).with_name("rules.yaml")
@@ -52,10 +52,6 @@ def sync_rules(db: Session) -> None:
         rule.citation_query = spec.get("citation_query")
         rule.norm_note = " ".join(spec["norm_note"].split()) if spec.get("norm_note") else None
     db.commit()
-
-
-def academic_year_start(academic_year: str) -> date:
-    return date(int(academic_year[:4]), 7, 1)
 
 
 def active_rules(db: Session, application: Application) -> list[ComplianceRule]:

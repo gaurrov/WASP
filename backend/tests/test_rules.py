@@ -95,3 +95,10 @@ def test_findings_respect_tenant_isolation(client, make_user, evaluated):
     _, app, _ = evaluated
     other = auth_headers(make_user(UserRole.INSTITUTION))
     assert client.get(f"/api/applications/{app['id']}/findings", headers=other).status_code == 404
+
+
+def test_demo_land_is_owned_so_the_lease_rule_does_not_apply(evaluated):
+    _, _, findings = evaluated
+    lease = findings["LAND-LEASE-001"]
+    assert lease["status"] == "not_applicable"
+    assert lease["details"]["provisional"] is True  # draft until an admin verifies it
