@@ -35,6 +35,7 @@ def test_the_committee_story_follows_the_main_story_and_is_complete():
         "milestones",
         "advanced",
         "approved",
+        "undertaking",
         "public",
     ]
     assert all(callable(getattr(committee.CommitteeStory, s)) for s in committee.STAGES)
