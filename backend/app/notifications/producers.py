@@ -6,18 +6,19 @@ staffing, committee notes or recommendations.
 """
 
 import uuid
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 
 from sqlalchemy.orm import Session
 
 from app.checklists import APPLICATION_TYPES
 from app.config import get_settings
-from app.models import Alert, Application, Institution, Notification, User
+from app.models import Alert, Application, Expert, Institution, Notification, User
 from app.models.enums import ApplicationStatus
 from app.notifications.core import (
     holder_or_pool,
     institution_users,
     notify,
+    notify_email,
     resolve_recipients,
 )
 from app.queues import STAFF_OWNERS, OwnerRole, stage_owner
@@ -210,6 +211,25 @@ def milestone_recorded(
         application=application,
         dedupe_key=f"milestone-note:{application.id}:{token}",
         skip_if_empty=False,
+    )
+
+
+def panel_invited(
+    db: Session, application: Application, expert: Expert, visit_date: date, panel_id: uuid.UUID
+) -> Notification | None:
+    """An expert is asked to sit on a visit panel. Only the visit date and institution: no notes."""
+    institution = db.get(Institution, application.institution_id)
+    name = institution.name if institution else "an institution"
+    return notify_email(
+        db,
+        "evc_panel_invited",
+        expert.email,
+        title="You are invited to an EVC visit panel",
+        body=(
+            f"You have been asked to sit on the visit panel for {name} on {visit_date:%d %b %Y}."
+        ),
+        dedupe_key=f"evc-panel:{panel_id}:{expert.id}",
+        application=application,
     )
 
 

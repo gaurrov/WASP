@@ -46,6 +46,8 @@ INTERNAL_EVENTS = frozenset(
         "notification_delivery_failed",
         "notification_delivery_dead",
         "notification_delivery_retried",
+        "evc_panel_confirmed",
+        "evc_panel_member_dropped",
     }
 )
 

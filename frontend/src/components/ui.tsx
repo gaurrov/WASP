@@ -43,11 +43,13 @@ export function caseRef(app: { id: string; application_type: string; academic_ye
 
 // --- Buttons -----------------------------------------------------------------------------
 
-type Variant = "primary" | "secondary" | "danger" | "approve" | "ghost";
+type Variant = "primary" | "secondary" | "danger" | "approve" | "ghost" | "stamp";
 type Size = "sm" | "md";
 
 const VARIANTS: Record<Variant, string> = {
   primary: "bg-ink text-white hover:bg-ink-hover",
+  // A decision: the only use of stamp violet on a button.
+  stamp: "bg-stamp text-white hover:brightness-110",
   secondary: "border border-rule-strong bg-sheet text-ink hover:bg-paper",
   danger: "border border-fail/40 bg-sheet text-fail hover:bg-fail-soft",
   approve: "bg-pass text-white hover:brightness-110",

@@ -1,0 +1,40 @@
+# Panel planning rules, versioned like stages.yaml: change a number by adding a version, never by
+# editing one. The numbers below are provisional and illustrative, not AICTE norms. The hard
+# constraints (conflicts, blocked dates, distinct affiliations) are never relaxed by the solver.
+- version: 1
+  status: active
+  norm_note: "Provisional. Panel size, matching and load limits are illustrative, not from the APH 2024-27."
+  panel_size: 3
+  min_discipline_match: 2
+  max_visits_per_month: 2
+  distinct_affiliations: true
+  weights:
+    same_region: 3
+    discipline_exact: 2
+    discipline_allied: 1
+    spare_load: 1
+  disciplines:
+    cse:
+      label: Computer science
+      keywords: [computer, software, information technology]
+      allied: [ece]
+    ece:
+      label: Electronics and communication
+      keywords: [electronics, communication]
+      allied: [cse, eee]
+    eee:
+      label: Electrical and electronics
+      keywords: [electrical]
+      allied: [ece]
+    mech:
+      label: Mechanical
+      keywords: [mechanical, production]
+      allied: []
+    civil:
+      label: Civil
+      keywords: [civil, construction]
+      allied: []
+    mba:
+      label: Management
+      keywords: [management, business, mba]
+      allied: []

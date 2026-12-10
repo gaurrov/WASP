@@ -11,6 +11,7 @@ from app.api import (
     journey,
     milestones,
     notifications,
+    panels,
     public,
     queues,
     regulatory,
@@ -41,6 +42,7 @@ app.include_router(alerts.router, prefix="/api")
 app.include_router(routing.router, prefix="/api")
 app.include_router(queues.router, prefix="/api")
 app.include_router(milestones.router, prefix="/api")
+app.include_router(panels.router, prefix="/api")
 app.include_router(notifications.router, prefix="/api")
 app.include_router(journey.router, prefix="/api")
 app.include_router(public.router, prefix="/api")

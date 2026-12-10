@@ -16,6 +16,7 @@ import NewApplication from "./pages/NewApplication";
 import NotFound from "./pages/NotFound";
 import NotificationsPage from "./pages/NotificationsPage";
 import ReportsPage from "./pages/ReportsPage";
+import ExpertsPage from "./pages/ExpertsPage";
 import RulesPage from "./pages/RulesPage";
 import Verify from "./pages/Verify";
 import VerifyInstitution from "./pages/VerifyInstitution";
@@ -47,6 +48,7 @@ createRoot(document.getElementById("root")!).render(
             <Route path="/applications/new" element={<RequireAuth><NewApplication /></RequireAuth>} />
             <Route path="/applications/:id" element={<RequireAuth><ApplicationDetail /></RequireAuth>} />
             <Route path="/documents/:id" element={<RequireAuth><DocumentViewer /></RequireAuth>} />
+            <Route path="/experts" element={<RequireAuth><ExpertsPage /></RequireAuth>} />
             <Route path="/rules" element={<RequireAuth><RulesPage /></RequireAuth>} />
             <Route path="/handbook" element={<RequireAuth><HandbookPage /></RequireAuth>} />
             <Route path="/notifications" element={<RequireAuth><NotificationsPage /></RequireAuth>} />

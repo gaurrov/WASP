@@ -16,6 +16,7 @@ import {
   type Recommendation,
 } from "../milestones";
 import { holderBlock } from "./CaseHolder";
+import PanelPlanner from "./PanelPlanner";
 import { Button, DueChip, ErrorText, Field, Notice, Panel, Pill, formatDate, inputClass, textareaClass } from "./ui";
 
 export function useMilestones(app: ApplicationDetail) {
@@ -300,6 +301,8 @@ function MilestoneForm({ m, app, onDone, initial }: { m: Milestone; app: Applica
     e.preventDefault();
     save.mutate();
   };
+  // A visit is booked only through a confirmed panel, so the names box is never used for it.
+  if (m.kind === "visit_scheduled") return <PanelPlanner app={app} onDone={onDone} />;
   const ready =
     m.input === "schedule"
       ? !!date && panel.trim().length > 0

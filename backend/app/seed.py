@@ -7,7 +7,8 @@ from sqlalchemy import select
 
 from app.auth import hash_password
 from app.db import SessionLocal
-from app.models import Institution, User
+from app.experts_seed import synthetic_experts
+from app.models import Expert, Institution, User
 from app.models.enums import UserRole
 from app.rules.engine import sync_rules
 from app.storage import ensure_bucket
@@ -33,6 +34,23 @@ DEMO_SPREAD = [
     ),
     ("1-DEMO-0004", "Gomti Polytechnic", "Uttar Pradesh", "Lucknow", "institution4@wasp.dev"),
 ]
+
+
+def seed_experts(db) -> None:
+    """Upsert the synthetic experts by email, so a second run changes nothing."""
+    demo = db.scalar(select(Institution).where(Institution.aicte_id == "1-DEMO-0001"))
+    for spec in synthetic_experts():
+        expert = db.scalar(select(Expert).where(Expert.email == spec["email"]))
+        if expert is None:
+            expert = Expert(email=spec["email"], blocked=[], coi_institution_ids=[])
+            db.add(expert)
+        expert.name = spec["name"]
+        expert.home_state = spec["state"]
+        expert.disciplines = spec["disciplines"]
+        expert.coi_names = spec["coi_names"]
+        expert.affiliation_institution_id = (
+            demo.id if spec["affiliation"] == "1-DEMO-0001" and demo else None
+        )
 
 
 def seed() -> None:
@@ -81,6 +99,7 @@ def seed() -> None:
             # The regional office the demo staff sit in: a default filter, never a restriction.
             if user.region is None and email in DEMO_REGIONS:
                 user.region = DEMO_REGIONS[email]
+        seed_experts(db)
         db.commit()
         sync_rules(db)
     setup_checkpointer()
