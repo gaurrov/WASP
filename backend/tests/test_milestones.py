@@ -48,6 +48,7 @@ def world(client, make_user):
         "reviewer2": make_user(UserRole.REVIEWER),
         "committee": make_user(UserRole.COMMITTEE_OFFICER),
         "admin": make_user(UserRole.ADMIN),
+        "authority": make_user(UserRole.COMPETENT_AUTHORITY),
     }
 
 
@@ -324,8 +325,9 @@ def test_no_recommendation_value_changes_the_status_or_decides_anything(client, 
     assert get(client, reviewer, f"applications/{app_id}/findings") == findings_before
     assert advance(client, reviewer, app_id).status_code == 202  # a person advances it
     assert status_of(client, reviewer, app_id) == "ready_for_decision"
-    # Even "does not support" leaves the decision to a reviewer, who may approve or reject.
-    assert post(client, reviewer, f"applications/{app_id}/decision", APPROVE).status_code == 202
+    # Even "does not support" leaves the decision to the competent authority.
+    authority = world["authority"]
+    assert post(client, authority, f"applications/{app_id}/decision", APPROVE).status_code == 202
     assert status_of(client, reviewer, app_id) == "approved"
 
 

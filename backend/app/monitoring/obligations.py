@@ -28,10 +28,13 @@ MONITORED = {
     ApplicationStatus.SAC_SHC_REVIEW,
     ApplicationStatus.CLARIFICATION_REQUESTED,
     ApplicationStatus.READY_FOR_DECISION,
+    ApplicationStatus.APPEAL_FILED,
     ApplicationStatus.APPROVED,
 }
 # Stages a reviewer owns. Committee stages have their own stage deadline (committee_stage_sla).
-AWAITING_REVIEW = {ApplicationStatus.NEEDS_REVIEW, ApplicationStatus.READY_FOR_DECISION}
+AWAITING_REVIEW = {ApplicationStatus.NEEDS_REVIEW}
+# Stages the competent authority owns: the decision, and an appeal awaiting its decision.
+AUTHORITY_STAGES = {ApplicationStatus.READY_FOR_DECISION, ApplicationStatus.APPEAL_FILED}
 COMMITTEE_STAGES = {ApplicationStatus.EVC_REVIEW, ApplicationStatus.SAC_SHC_REVIEW}
 CERTIFICATE_LABELS = {"fire_noc": "Fire safety NOC"}
 
@@ -211,6 +214,13 @@ def clarification_response(db: Session, app: Application, now: datetime) -> list
     ]
 
 
+_SLA_MESSAGE = {
+    "reviewer": "This application is waiting for a reviewer's decision or clarification.",
+    "authority": "This case is waiting for the competent authority's decision.",
+    "committee": "This committee stage has been open longer than its target.",
+}
+
+
 def _sla_obligation(
     app: Application, since: datetime, now: datetime, audience: str, alert_type: str, label: str
 ) -> list[Obligation]:
@@ -232,11 +242,7 @@ def _sla_obligation(
                 if overdue
                 else f"{label} due by {due:%d %b %Y}"
             ),
-            message=(
-                "This application is waiting for a reviewer's decision or clarification."
-                if audience == "reviewer"
-                else "This committee stage has been open longer than its target."
-            ),
+            message=_SLA_MESSAGE[audience],
             due_at=due,
             details={"waiting_since": since.isoformat()},
         )
@@ -261,6 +267,16 @@ def review_sla(db: Session, app: Application, now: datetime) -> list[Obligation]
     if since is None:
         return []
     return _sla_obligation(app, since, now, "reviewer", "review_sla", "Review")
+
+
+def decision_sla(db: Session, app: Application, now: datetime) -> list[Obligation]:
+    """Cases waiting for the competent authority longer than the SLA."""
+    if app.status not in AUTHORITY_STAGES:
+        return []
+    since = _entered_at(db, app, [s.value for s in AUTHORITY_STAGES])
+    if since is None:
+        return []
+    return _sla_obligation(app, since, now, "authority", "decision_sla", "Decision")
 
 
 def committee_stage_sla(db: Session, app: Application, now: datetime) -> list[Obligation]:
@@ -376,6 +392,7 @@ DETECTORS = [
     lease_cliff,
     clarification_response,
     review_sla,
+    decision_sla,
     committee_stage_sla,
     milestone_due,
     evc_visit_upcoming,

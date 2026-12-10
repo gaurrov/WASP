@@ -435,7 +435,7 @@ def test_a_decision_notifies_the_institution(client, world):
     complete_milestones(client, world["committee"], app_id)
     assert advance(client, world["committee"], app_id).status_code == 202
     assert (
-        post(client, world["reviewer"], f"applications/{app_id}/decision", APPROVE).status_code
+        post(client, world["authority"], f"applications/{app_id}/decision", APPROVE).status_code
         == 202
     )
     (n,) = [x for x in mine(world["inst"]) if x.kind == "application_decided"]

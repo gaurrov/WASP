@@ -30,6 +30,7 @@ class Demo:
     inst: Client = field(default_factory=lambda: Client("institution"))
     reviewer: Client = field(default_factory=lambda: Client("reviewer"))
     admin: Client = field(default_factory=lambda: Client("admin"))
+    authority: Client = field(default_factory=lambda: Client("authority"))
     files: dict[str, tuple[str, bytes]] = field(default_factory=dict)  # name → (doc_type, pdf)
     app_id: str = ""
     timings: dict[str, float] = field(default_factory=dict)
@@ -181,7 +182,7 @@ class Demo:
         self.wait_extracted()
         self.inst.post(f"/applications/{self.app_id}/submit")
         wait_until("round 2 evaluation", lambda: self.workflow()["round"] >= 2)
-        self.wait_status("needs_review", "ready_for_decision")
+        self.wait_status("needs_review")
 
         wf, after = self.workflow(), self.findings()
         rechecked = set(wf["rechecked"])
@@ -212,14 +213,20 @@ class Demo:
                         "comment": f"Verified offline for the demo ({f['rule']['code']}).",
                     },
                 )
+        reason = "Deficiencies resolved or verified. Fire NOC renewal to be monitored."
         self.reviewer.post(
-            f"/applications/{self.app_id}/decision",
-            {
-                "decision": "approve",
-                "reason": "Deficiencies resolved or verified. Fire NOC renewal to be monitored.",
-            },
+            f"/applications/{self.app_id}/recommendation",
+            {"recommendation": "approve", "reason": reason},
         )
+        self.wait_status("ready_for_decision")
+        # Following the recommendation needs no reason: a fixed sentence is kept instead.
+        self.authority.post(f"/applications/{self.app_id}/decision", {"decision": "approve"})
         self.wait_status("approved")
+        self.check(
+            "the decision reason is the fixed sentence, not the advice",
+            self.workflow()["decision"]["reason"]
+            == "Decided by the competent authority in line with the recommendation.",
+        )
         alert = wait_until(
             "fire NOC expiry alert",
             lambda: next(

@@ -211,6 +211,8 @@ const STATUS: Record<ApplicationStatus, { label: string; tone: Tone }> = {
   ready_for_decision: { label: "Ready for decision", tone: "stamp" },
   approved: { label: "Approved", tone: "pass" },
   rejected: { label: "Rejected", tone: "fail" },
+  appeal_filed: { label: "Appeal filed", tone: "review" },
+  closed: { label: "Closed", tone: "neutral" },
 };
 
 export function StatusPill({ status }: { status: ApplicationStatus }) {
@@ -284,6 +286,7 @@ const OWNER_LABELS: Record<Owner["role"], string> = {
   institution: "Institution",
   reviewer: "Reviewer",
   committee_officer: "Committee officer",
+  competent_authority: "Competent authority",
   system: "WASP is checking",
   none: "Closed",
 };
@@ -301,7 +304,7 @@ export function OwnerBadge({
   /** Institutions are told the role only, never who holds the case. */
   showPerson?: boolean;
 }) {
-  const staff = showPerson && (owner.role === "reviewer" || owner.role === "committee_officer");
+  const staff = showPerson && (owner.role === "reviewer" || owner.role === "committee_officer" || owner.role === "competent_authority");
   const person = owner.user_id && owner.user_id === meId ? "you" : owner.name;
   return (
     <span className="inline-flex flex-col leading-tight">

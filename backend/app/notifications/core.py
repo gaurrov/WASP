@@ -18,7 +18,7 @@ from app.config import get_settings
 from app.models import Alert, Application, Notification, NotificationDelivery, User
 from app.models.enums import DeliveryStatus, UserRole
 from app.notifications.channels import enabled_channels
-from app.queues import OwnerRole, owner_of
+from app.queues import STAFF_OWNERS, OwnerRole, owner_of
 
 log = logging.getLogger(__name__)
 
@@ -58,6 +58,7 @@ AUDIENCE_ROLE = {
     "institution": OwnerRole.INSTITUTION,
     "reviewer": OwnerRole.REVIEWER,
     "committee": OwnerRole.COMMITTEE_OFFICER,
+    "authority": OwnerRole.COMPETENT_AUTHORITY,
 }
 
 
@@ -70,7 +71,7 @@ def resolve_recipients(
     role = owner_of(application).role if audience == "owner" else AUDIENCE_ROLE[audience]
     if role == OwnerRole.INSTITUTION:
         people = institution_users(db, application)
-    elif role in (OwnerRole.REVIEWER, OwnerRole.COMMITTEE_OFFICER):
+    elif role in STAFF_OWNERS:
         people = holder_or_pool(db, application, role)
     else:
         people = []  # the system, or nobody: decided cases have no owner to tell

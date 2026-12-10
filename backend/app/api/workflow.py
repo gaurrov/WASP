@@ -1,5 +1,5 @@
 import uuid
-from datetime import datetime
+from datetime import UTC, date, datetime
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Response
@@ -8,7 +8,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.agents import draft_clarification_notice, summarize_case_findings
-from app.api.applications import load_application, require_case_actor
+from app.api.applications import InstitutionUser, load_application, require_case_actor
 from app.audit import record_event
 from app.auth import CurrentUser, require_roles
 from app.db import get_db
@@ -40,8 +40,17 @@ router = APIRouter(tags=["workflow"])
 
 DB = Annotated[Session, Depends(get_db)]
 Staff = Annotated[User, Depends(require_roles(UserRole.REVIEWER, UserRole.ADMIN))]
+Authority = Annotated[User, Depends(require_roles(UserRole.COMPETENT_AUTHORITY))]
 StageActor = Annotated[
-    User, Depends(require_roles(UserRole.REVIEWER, UserRole.COMMITTEE_OFFICER, UserRole.ADMIN))
+    User,
+    Depends(
+        require_roles(
+            UserRole.REVIEWER,
+            UserRole.COMMITTEE_OFFICER,
+            UserRole.ADMIN,
+            UserRole.COMPETENT_AUTHORITY,
+        )
+    ),
 ]
 
 
@@ -66,6 +75,8 @@ class WorkflowOut(BaseModel):
     total_rules: int
     clarification: dict[str, Any] | None
     decision: dict[str, Any] | None
+    recommendation: dict[str, Any] | None  # advice to the authority; None for institutions
+    appeal: dict[str, Any] | None
     unreviewed_findings: int
     confirmed_deficiencies: int
     # Milestones to record before the case can leave its committee stage (staff only).
@@ -88,9 +99,33 @@ class ClarificationIn(BaseModel):
     finding_ids: list[uuid.UUID] = Field(min_length=1)
 
 
+class RecommendationIn(BaseModel):
+    recommendation: Literal["approve", "reject"]
+    reason: str = Field(min_length=5, max_length=4000)
+
+
 class DecisionIn(BaseModel):
     decision: Literal["approve", "reject"]
+    # Optional when the authority follows the recommendation (the reason is copied from it).
+    reason: str = Field(default="", max_length=4000)
+
+
+class AppealIn(BaseModel):
+    grounds: str = Field(min_length=20, max_length=4000)
+
+
+class HearingIn(BaseModel):
+    hearing_on: date
+
+
+class AppealDecisionIn(BaseModel):
+    outcome: Literal["uphold", "overturn"]
     reason: str = Field(min_length=5, max_length=4000)
+
+
+# What institutions read when the authority simply follows the recommendation.
+AGREED_REASON = "Decided by the competent authority in line with the recommendation."
+RECOMMENDATION_KEYS = ("recommendation", "agrees_with_recommendation")
 
 
 def _event_out(event: WorkflowEvent, names: dict[uuid.UUID, str], viewer: User) -> EventOut:
@@ -99,6 +134,8 @@ def _event_out(event: WorkflowEvent, names: dict[uuid.UUID, str], viewer: User) 
         # The administrator's name and free-text reason are internal; the change itself isn't.
         payload = {k: v for k, v in payload.items() if k in ("previous_route", "route")}
         actor = None
+    if viewer.role == UserRole.INSTITUTION and event.event_type == "application_decided":
+        payload = {k: v for k, v in payload.items() if k not in RECOMMENDATION_KEYS}
     return EventOut(
         event_type=event.event_type,
         from_status=event.from_status,
@@ -112,6 +149,12 @@ def _event_out(event: WorkflowEvent, names: dict[uuid.UUID, str], viewer: User) 
 def require_waiting_for_reviewer(application: Application) -> None:
     if runner.status(application.id).waiting_for != "reviewer":
         raise HTTPException(status_code=409, detail="This application is not awaiting review")
+
+
+def require_open_for_review(application: Application) -> None:
+    """Once a reviewer has recommended, the case belongs to the competent authority."""
+    if application.status == ApplicationStatus.READY_FOR_DECISION:
+        raise HTTPException(status_code=409, detail="This application is ready for decision")
 
 
 @router.get("/applications/{application_id}/workflow", response_model=WorkflowOut)
@@ -137,6 +180,8 @@ def get_workflow(application_id: uuid.UUID, user: CurrentUser, db: DB) -> Workfl
         total_rules=len(active_rules(db, application)),
         clarification=application.clarification,
         decision=application.decision,
+        recommendation=(None if user.role == UserRole.INSTITUTION else application.recommendation),
+        appeal=application.appeal,
         unreviewed_findings=unreviewed,
         confirmed_deficiencies=confirmed,
         missing_milestones=(
@@ -154,6 +199,7 @@ def review_finding(
     if finding is None or not finding.is_current:
         raise HTTPException(status_code=404, detail="Finding not found")
     application = load_application(db, finding.application_id, user)
+    require_open_for_review(application)
     require_waiting_for_reviewer(application)
     require_case_actor(application, user)
     if finding.status not in OPEN:
@@ -191,6 +237,7 @@ def request_clarification(
     application_id: uuid.UUID, body: ClarificationIn, user: Staff, db: DB
 ) -> dict[str, str]:
     application = load_application(db, application_id, user)
+    require_open_for_review(application)
     require_waiting_for_reviewer(application)
     require_case_actor(application, user)
     current = set(
@@ -226,12 +273,26 @@ def update_stage(
         raise HTTPException(
             status_code=403, detail="Committee officers can only act on a committee stage"
         )
+    at_decision = application.status == ApplicationStatus.READY_FOR_DECISION
+    if user.role == UserRole.COMPETENT_AUTHORITY and not (at_decision and body.action == "revert"):
+        raise HTTPException(
+            status_code=403,
+            detail="The competent authority can only revert a case ready for decision",
+        )
+    if at_decision and user.role == UserRole.REVIEWER:
+        raise HTTPException(status_code=403, detail="The competent authority decides this case")
     require_waiting_for_reviewer(application)
     require_case_actor(application, user)
     prev_stage, next_stage = stage_neighbors(application)
     if body.action == "advance":
         if next_stage is None:
             raise HTTPException(status_code=409, detail="Application is already at the final stage")
+        if next_stage == ApplicationStatus.READY_FOR_DECISION and (
+            application.status == ApplicationStatus.NEEDS_REVIEW
+        ):
+            raise HTTPException(
+                status_code=409, detail="Recommend an outcome to move this case to decision"
+            )
         if application.status in COMMITTEE_STAGES:
             # A case that entered the stage before milestones existed gets its set now.
             ensure_stage_milestones(db, application, actor_id=user.id)
@@ -277,23 +338,66 @@ def update_stage(
     return {"status": "queued"}
 
 
-@router.post("/applications/{application_id}/decision", status_code=202)
-def decide(application_id: uuid.UUID, body: DecisionIn, user: Staff, db: DB) -> dict[str, str]:
+@router.post("/applications/{application_id}/recommendation", status_code=202)
+def recommend(
+    application_id: uuid.UUID, body: RecommendationIn, user: Staff, db: DB
+) -> dict[str, str]:
+    """A reviewer's advice to the competent authority. Approval is only recommended for a
+    scrutiny-only case with every finding reviewed. Committee routes go by the committee."""
     application = load_application(db, application_id, user)
+    if application.status != ApplicationStatus.NEEDS_REVIEW:
+        raise HTTPException(status_code=409, detail="Only a case under review can be recommended")
     require_waiting_for_reviewer(application)
     require_case_actor(application, user)
-    if body.decision == "approve":
-        if (
-            application.workflow_route != WorkflowRoute.SCRUTINY_ONLY
-            and application.status != ApplicationStatus.READY_FOR_DECISION
-        ):
+    if body.recommendation == "approve":
+        if application.workflow_route != WorkflowRoute.SCRUTINY_ONLY:
             raise HTTPException(
                 status_code=409,
-                detail=(
-                    f"Complete the current committee stage ({application.status.value}) "
-                    "before final approval"
-                ),
+                detail="Only a scrutiny-only case can be recommended for approval here",
             )
+        unreviewed, confirmed = review_state(db, application)
+        if unreviewed:
+            raise HTTPException(
+                status_code=409,
+                detail=f"Review all open findings before approving ({unreviewed} remaining)",
+            )
+        if confirmed:
+            raise HTTPException(
+                status_code=409,
+                detail=f"{confirmed} confirmed deficiency(ies): request clarification or reject",
+            )
+    send_event(
+        application.id,
+        {
+            "type": "recommend",
+            "recommendation": body.recommendation,
+            "reason": body.reason.strip(),
+            "actor_id": str(user.id),
+        },
+    )
+    return {"status": "queued"}
+
+
+@router.post("/applications/{application_id}/decision", status_code=202)
+def decide(application_id: uuid.UUID, body: DecisionIn, user: Authority, db: DB) -> dict[str, str]:
+    """The final decision. Following the recommendation needs no reason; departing from it does."""
+    application = load_application(db, application_id, user)
+    if application.status != ApplicationStatus.READY_FOR_DECISION:
+        raise HTTPException(status_code=409, detail="This application is not ready for decision")
+    require_waiting_for_reviewer(application)
+    require_case_actor(application, user)
+    advice = application.recommendation
+    agrees = advice is not None and advice["recommendation"] == body.decision
+    reason = body.reason.strip()
+    if agrees:
+        reason = reason or AGREED_REASON  # the advice itself stays internal
+    elif len(reason) < 5:
+        raise HTTPException(
+            status_code=422,
+            detail="Give reasons of at least 5 characters for a decision that differs from the "
+            "recommendation",
+        )
+    if body.decision == "approve":
         unreviewed, confirmed = review_state(db, application)
         if unreviewed:
             raise HTTPException(
@@ -310,7 +414,79 @@ def decide(application_id: uuid.UUID, body: DecisionIn, user: Staff, db: DB) -> 
         {
             "type": "decide",
             "decision": body.decision,
-            "reason": body.reason,
+            "reason": reason,
+            "actor_id": str(user.id),
+        },
+    )
+    return {"status": "queued"}
+
+
+@router.post("/applications/{application_id}/appeal", status_code=202)
+def file_appeal(
+    application_id: uuid.UUID, body: AppealIn, user: InstitutionUser, db: DB
+) -> dict[str, str]:
+    application = load_application(db, application_id, user)
+    if application.status != ApplicationStatus.REJECTED or (
+        runner.status(application.id).waiting_for != "appeal"
+    ):
+        raise HTTPException(status_code=409, detail="Only a rejected application can be appealed")
+    until = (application.decision or {}).get("appeal_until")
+    if until is None:
+        raise HTTPException(status_code=409, detail="This rejection cannot be appealed")
+    if datetime.now(UTC) > datetime.fromisoformat(until):
+        raise HTTPException(
+            status_code=409,
+            detail=f"The appeal window closed on {datetime.fromisoformat(until):%d %B %Y}",
+        )
+    send_event(
+        application.id,
+        {"type": "appeal_filed", "grounds": body.grounds.strip(), "actor_id": str(user.id)},
+    )
+    return {"status": "queued"}
+
+
+@router.post("/applications/{application_id}/appeal/hearing", status_code=200)
+def schedule_appeal_hearing(
+    application_id: uuid.UUID, body: HearingIn, user: Authority, db: DB
+) -> dict[str, str]:
+    """Record the hearing date. A data change only: the appeal stays open in the same state."""
+    application = load_application(db, application_id, user)
+    if application.status != ApplicationStatus.APPEAL_FILED:
+        raise HTTPException(status_code=409, detail="No appeal is awaiting a hearing")
+    require_case_actor(application, user)
+    if body.hearing_on > datetime.now(UTC).date():
+        raise HTTPException(status_code=422, detail="A hearing cannot be set in the future")
+    application.appeal = application.appeal | {"hearing_on": body.hearing_on.isoformat()}
+    record_event(
+        db,
+        "appeal_hearing_scheduled",
+        application_id=application.id,
+        actor_id=user.id,
+        hearing_on=body.hearing_on.isoformat(),
+    )
+    db.commit()
+    return {"status": "recorded"}
+
+
+@router.post("/applications/{application_id}/appeal/decision", status_code=202)
+def decide_appeal(
+    application_id: uuid.UUID, body: AppealDecisionIn, user: Authority, db: DB
+) -> dict[str, str]:
+    application = load_application(db, application_id, user)
+    if application.status != ApplicationStatus.APPEAL_FILED or (
+        runner.status(application.id).waiting_for != "appeal_decision"
+    ):
+        raise HTTPException(status_code=409, detail="No appeal is awaiting a decision")
+    require_case_actor(application, user)
+    hearing = (application.appeal or {}).get("hearing_on")
+    if hearing is None or date.fromisoformat(hearing) > datetime.now(UTC).date():
+        raise HTTPException(status_code=409, detail="Hold the hearing before deciding the appeal")
+    send_event(
+        application.id,
+        {
+            "type": "decide_appeal",
+            "outcome": body.outcome,
+            "reason": body.reason.strip(),
             "actor_id": str(user.id),
         },
     )

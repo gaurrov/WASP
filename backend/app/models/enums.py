@@ -6,6 +6,7 @@ class UserRole(StrEnum):
     REVIEWER = "reviewer"
     COMMITTEE_OFFICER = "committee_officer"
     ADMIN = "admin"
+    COMPETENT_AUTHORITY = "competent_authority"
 
 
 class WorkflowRoute(StrEnum):
@@ -25,6 +26,8 @@ class ApplicationStatus(StrEnum):
     READY_FOR_DECISION = "ready_for_decision"
     APPROVED = "approved"
     REJECTED = "rejected"
+    APPEAL_FILED = "appeal_filed"
+    CLOSED = "closed"  # a rejection upheld on appeal
 
 
 class DocumentType(StrEnum):

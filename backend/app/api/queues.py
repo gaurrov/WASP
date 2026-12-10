@@ -25,6 +25,7 @@ from app.models import Application, Document, Institution, User
 from app.models.enums import ApplicationStatus, DocumentType, UserRole
 from app.notifications import producers
 from app.queues import (
+    AUTHORITY_STAGES,
     COMMITTEE_STAGES,
     DECIDED,
     STAFF_OWNERS,
@@ -42,10 +43,13 @@ router = APIRouter(tags=["queues"])
 
 DB = Annotated[Session, Depends(get_db)]
 Staff = Annotated[User, Depends(require_roles(UserRole.REVIEWER, UserRole.ADMIN))]
-StaffOrCommittee = Annotated[
-    User, Depends(require_roles(UserRole.REVIEWER, UserRole.COMMITTEE_OFFICER, UserRole.ADMIN))
-]
-STAFF_ROLES = (UserRole.REVIEWER, UserRole.COMMITTEE_OFFICER, UserRole.ADMIN)
+STAFF_ROLES = (
+    UserRole.REVIEWER,
+    UserRole.COMMITTEE_OFFICER,
+    UserRole.ADMIN,
+    UserRole.COMPETENT_AUTHORITY,
+)
+StaffOrCommittee = Annotated[User, Depends(require_roles(*STAFF_ROLES))]
 
 
 class QueueItem(ApplicationSummary):
@@ -117,6 +121,8 @@ def get_queues(
     elif user.role == UserRole.COMMITTEE_OFFICER:
         # Their queue is the committee stages and nothing else, even for cases they handled.
         query = query.where(committee_visibility(user), Application.status.in_(COMMITTEE_STAGES))
+    elif user.role == UserRole.COMPETENT_AUTHORITY:
+        query = query.where(Application.status.in_(AUTHORITY_STAGES))
     else:
         query = query.where(Application.status != ApplicationStatus.DRAFT)
     if state and user.role != UserRole.INSTITUTION:

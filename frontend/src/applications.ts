@@ -18,7 +18,9 @@ export type ApplicationStatus =
   | "clarification_requested"
   | "ready_for_decision"
   | "approved"
-  | "rejected";
+  | "rejected"
+  | "appeal_filed"
+  | "closed";
 
 export interface ChecklistItem {
   doc_type: string;
@@ -104,7 +106,13 @@ export interface RoutingInfo {
   norm_note: string | null;
 }
 
-export type OwnerRole = "institution" | "reviewer" | "committee_officer" | "system" | "none";
+export type OwnerRole =
+  | "institution"
+  | "reviewer"
+  | "committee_officer"
+  | "competent_authority"
+  | "system"
+  | "none";
 
 /** Whose turn it is. The person is set only for staff, and only when someone holds the case. */
 export interface Owner {
@@ -117,7 +125,7 @@ export interface Owner {
 export interface Assignee {
   user_id: string;
   name: string;
-  role: "reviewer" | "committee_officer" | "admin";
+  role: "reviewer" | "committee_officer" | "admin" | "competent_authority";
 }
 
 export interface ApplicationSummary {
@@ -252,7 +260,7 @@ export interface Queues {
 export interface StaffUser {
   id: string;
   full_name: string;
-  role: "reviewer" | "committee_officer" | "admin";
+  role: "reviewer" | "committee_officer" | "admin" | "competent_authority";
 }
 
 export const fetchQueues = (params: { state?: string; region?: string } = {}) =>
@@ -514,7 +522,16 @@ export interface Workflow {
   rechecked: string[];
   total_rules: number;
   clarification: { message: string; finding_ids: string[]; requested_at: string } | null;
-  decision: { decision: "approve" | "reject"; reason: string; decided_at: string } | null;
+  decision: { decision: "approve" | "reject"; reason: string; decided_at: string; appeal_until?: string } | null;
+  /** Reviewer advice to the authority. Null for institutions. */
+  recommendation: { recommendation: "approve" | "reject"; reason: string; source: "reviewer" | "committee" } | null;
+  appeal: {
+    grounds: string;
+    filed_at: string;
+    hearing_on: string | null;
+    outcome: "uphold" | "overturn" | null;
+    reason: string | null;
+  } | null;
   unreviewed_findings: number;
   confirmed_deficiencies: number;
   /** Milestones still to record before the committee stage can be advanced (staff only). */
@@ -536,6 +553,18 @@ export const requestClarification = (applicationId: string, message: string, fin
 
 export const decideApplication = (applicationId: string, decision: "approve" | "reject", reason: string) =>
   apiJson<{ status: string }>(`/applications/${applicationId}/decision`, "POST", { decision, reason });
+
+export const recommendApplication = (applicationId: string, recommendation: "approve" | "reject", reason: string) =>
+  apiJson<{ status: string }>(`/applications/${applicationId}/recommendation`, "POST", { recommendation, reason });
+
+export const fileAppeal = (applicationId: string, grounds: string) =>
+  apiJson<{ status: string }>(`/applications/${applicationId}/appeal`, "POST", { grounds });
+
+export const scheduleAppealHearing = (applicationId: string, hearingOn: string) =>
+  apiJson<{ status: string }>(`/applications/${applicationId}/appeal/hearing`, "POST", { hearing_on: hearingOn });
+
+export const decideAppeal = (applicationId: string, outcome: "uphold" | "overturn", reason: string) =>
+  apiJson<{ status: string }>(`/applications/${applicationId}/appeal/decision`, "POST", { outcome, reason });
 
 export const transitionStage = (applicationId: string, action: "advance" | "revert", reason: string) =>
   apiJson<{ status: string }>(`/applications/${applicationId}/stage`, "POST", { action, reason });

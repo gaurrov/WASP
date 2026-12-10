@@ -16,7 +16,7 @@ from app.models import Application, Institution, User
 from app.models.enums import UserRole
 from app.public import DISCLAIMER, TRACK_STAGES, case_reference
 from app.ratelimit import MemoryStore, client_ip, set_store
-from tests.conftest import complete_milestones
+from tests.conftest import complete_milestones, recommend_and_decide
 from tests.test_queues import advance, clear_scrutiny, create, submit
 from tests.test_workflow import APPROVE, post
 
@@ -53,6 +53,7 @@ def world(client, make_user, make_institution):
     return {
         "reviewer": reviewer,
         "committee": make_user(UserRole.COMMITTEE_OFFICER),
+        "authority": make_user(UserRole.COMPETENT_AUTHORITY),
         "institution": institution,
         "make_user": make_user,
     }
@@ -73,9 +74,11 @@ def case_for(client, world, inst, *, until="submitted", **over):
         post(client, reviewer, f"applications/{app_id}/clarification", body)
         return app_id
     clear_scrutiny(client, reviewer, app_id)
-    assert advance(client, reviewer, app_id).status_code == 202
     decision = APPROVE if until == "approved" else {"decision": "reject", "reason": "Not enough."}
-    assert post(client, reviewer, f"applications/{app_id}/decision", decision).status_code == 202
+    assert (
+        recommend_and_decide(client, reviewer, world["authority"], app_id, decision).status_code
+        == 202
+    )
     return app_id
 
 
@@ -267,7 +270,8 @@ def test_tracking_follows_the_case_through_every_coarse_stage(client, world, mak
     complete_milestones(client, world["committee"], app_id)
     assert advance(client, world["committee"], app_id).status_code == 202
     assert stage() == "Awaiting decision"
-    assert post(client, reviewer, f"applications/{app_id}/decision", APPROVE).status_code == 202
+    authority = world["authority"]
+    assert post(client, authority, f"applications/{app_id}/decision", APPROVE).status_code == 202
     assert stage() == "Decided"
 
 

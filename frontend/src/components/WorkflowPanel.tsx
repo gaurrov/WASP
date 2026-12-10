@@ -3,11 +3,15 @@ import { useState, type ReactNode } from "react";
 import { downloadReport, verifyAudit } from "../reports";
 import {
   ROUTE_LABELS,
+  decideAppeal,
   decideApplication,
   fetchFindings,
+  fileAppeal,
   humanize,
   lowerFirst,
+  recommendApplication,
   requestClarification,
+  scheduleAppealHearing,
   transitionStage,
   type ApplicationDetail,
   type Owner,
@@ -19,7 +23,7 @@ import { useAuth } from "../auth";
 import { RECOMMENDATION_LABELS, STAGE_TITLES, type Recommendation } from "../milestones";
 import { holderBlock } from "./CaseHolder";
 import { RecommendationNote, useMilestones } from "./MilestonePanel";
-import { Button, Notice, Panel, Pill, formatDate, formatDateTime, isStatus, ownerLabel, statusLabel, textareaClass } from "./ui";
+import { Button, Notice, Panel, Pill, formatDate, formatDateTime, inputClass, isStatus, ownerLabel, statusLabel, textareaClass } from "./ui";
 
 const OPEN = ["fail", "needs_review", "unable_to_determine"];
 
@@ -92,7 +96,18 @@ export function CaseActions({ app, workflow }: { app: ApplicationDetail; workflo
   const findings = useFindings(app, workflow);
   const openIds = findings?.filter((f) => OPEN.includes(f.status)).map((f) => f.id) ?? [];
 
-  if (isStaff && workflow?.waiting_for === "reviewer") {
+  const decidable = app.status === "ready_for_decision" && workflow?.waiting_for === "reviewer";
+  if (!workflow) return null;
+  if ((user?.role === "competent_authority" || user?.role === "admin") && decidable) {
+    return <AuthorityActions app={app} workflow={workflow} />;
+  }
+  if (user?.role === "competent_authority" && app.status === "appeal_filed") {
+    return <AppealActions app={app} workflow={workflow} />;
+  }
+  if (user?.role === "institution" && app.status === "rejected" && appealOpen(workflow)) {
+    return <InstitutionAppeal app={app} workflow={workflow} />;
+  }
+  if (isStaff && workflow?.waiting_for === "reviewer" && !decidable) {
     return <ReviewerActions app={app} workflow={workflow} openFindingIds={openIds} />;
   }
   // Committee officers move their own stage along; findings, clarification and decisions are not theirs.
@@ -140,7 +155,7 @@ function ReviewerActions({
       if (mode === "advance") return transitionStage(app.id, "advance", text);
       if (mode === "revert") return transitionStage(app.id, "revert", text);
       if (mode === "clarify") return requestClarification(app.id, text, openFindingIds);
-      return decideApplication(app.id, mode === "approve" ? "approve" : "reject", text);
+      return recommendApplication(app.id, mode === "approve" ? "approve" : "reject", text);
     },
     onSuccess: () => {
       setMode(null);
@@ -180,8 +195,8 @@ function ReviewerActions({
     advance: workflow.next_stage ? `Advance to ${statusLabel(workflow.next_stage)}` : "Advance stage",
     revert: workflow.previous_stage ? `Revert to ${statusLabel(workflow.previous_stage)}` : "Revert stage",
     clarify: "Send request",
-    approve: "Approve application",
-    reject: "Reject application",
+    approve: "Recommend approval",
+    reject: "Recommend rejection",
   };
 
   return (
@@ -208,17 +223,20 @@ function ReviewerActions({
               {advanceBlocked && <p className="text-[13px] text-muted">{advanceBlocked}</p>}
             </>
           )}
-          {!committeeOnly && (
+          {!committeeOnly && app.status === "needs_review" && (
             <>
-              <Button
-                variant="approve"
-                onClick={() => choose("approve")}
-                disabled={approveBlocked !== null}
-                aria-pressed={mode === "approve"}
-              >
-                Approve…
-              </Button>
-              {approveBlocked && <p className="text-[13px] text-muted">{approveBlocked}</p>}
+              {app.workflow_route === "scrutiny_only" && (
+                <Button
+                  onClick={() => choose("approve")}
+                  disabled={approveBlocked !== null}
+                  aria-pressed={mode === "approve"}
+                >
+                  Recommend approval…
+                </Button>
+              )}
+              {approveBlocked && app.workflow_route === "scrutiny_only" && (
+                <p className="text-[13px] text-muted">{approveBlocked}</p>
+              )}
             </>
           )}
           {workflow.previous_stage && (
@@ -227,14 +245,14 @@ function ReviewerActions({
             </Button>
           )}
           {!committeeOnly && (
-            <>
-              <Button onClick={() => choose("clarify")} disabled={openFindingIds.length === 0 || heldBy !== null} aria-pressed={mode === "clarify"}>
-                Request clarification…
-              </Button>
-              <Button variant="danger" onClick={() => choose("reject")} disabled={heldBy !== null} aria-pressed={mode === "reject"}>
-                Reject…
-              </Button>
-            </>
+            <Button onClick={() => choose("clarify")} disabled={openFindingIds.length === 0 || heldBy !== null} aria-pressed={mode === "clarify"}>
+              Request clarification…
+            </Button>
+          )}
+          {!committeeOnly && app.status === "needs_review" && (
+            <Button onClick={() => choose("reject")} disabled={heldBy !== null} aria-pressed={mode === "reject"}>
+              Recommend rejection…
+            </Button>
           )}
         </div>
 
@@ -254,7 +272,7 @@ function ReviewerActions({
                     ? "Stage completion summary / remarks"
                     : mode === "revert"
                       ? "Mandatory reason for reverting stage"
-                      : `Reason for ${mode === "approve" ? "approval" : "rejection"}`}
+                      : `Reason for the recommended ${mode === "approve" ? "approval" : "rejection"}`}
               </span>
               <textarea
                 required
@@ -273,17 +291,250 @@ function ReviewerActions({
               />
             </label>
             {error && <p className="text-sm text-fail">{error}</p>}
+            <Button type="submit" variant="primary" disabled={act.isPending} className="w-full">
+              {confirmLabel[mode]}
+            </Button>
+          </form>
+        )}
+      </div>
+    </Panel>
+  );
+}
+
+/** A rejection can still be appealed until the window in the decision closes. */
+function appealOpen(workflow: Workflow): boolean {
+  const until = workflow.decision?.appeal_until;
+  return Boolean(until) && new Date(until as string) >= new Date();
+}
+
+/** The competent authority decides a case the reviewer recommended on. Admins may only revert. */
+function AuthorityActions({ app, workflow }: { app: ApplicationDetail; workflow: Workflow }) {
+  const { user } = useAuth();
+  const invalidate = useInvalidateCase(app.id);
+  const [mode, setMode] = useState<"approve" | "reject" | "revert" | null>(null);
+  const [text, setText] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const advice = workflow.recommendation;
+  const canDecide = user?.role === "competent_authority";
+  // Following the advice needs no reason; departing from it, or reverting, does.
+  const needsReason = mode === "revert" || advice?.recommendation !== mode;
+  const heldBy = holderBlock(app, user);
+
+  const act = useMutation({
+    mutationFn: () =>
+      mode === "revert"
+        ? transitionStage(app.id, "revert", text)
+        : decideApplication(app.id, mode === "approve" ? "approve" : "reject", text),
+    onSuccess: () => {
+      setMode(null);
+      setText("");
+      setTimeout(invalidate, 800);
+    },
+    onError: (e) => setError(e.message),
+  });
+
+  const choose = (m: typeof mode) => {
+    setMode(mode === m ? null : m);
+    setError(null);
+  };
+
+  return (
+    <Panel title="Decision" actions={<Pill tone="info">{ROUTE_LABELS[app.workflow_route] ?? app.workflow_route}</Pill>}>
+      <div className="space-y-4 px-5 py-4">
+        {heldBy && <p className="rounded-[var(--radius-control)] bg-review-soft px-3 py-2 text-sm text-review">{heldBy}</p>}
+        <p className="text-sm text-muted">
+          {advice
+            ? `Recommended to ${advice.recommendation === "approve" ? "approve" : "reject"} by ${
+                advice.source === "committee" ? "the committee" : "the reviewer"
+              }: ${advice.reason}`
+            : "No recommendation was recorded."}
+        </p>
+        <div className="grid gap-2">
+          {canDecide && (
+            <>
+              <Button variant="approve" onClick={() => choose("approve")} disabled={heldBy !== null} aria-pressed={mode === "approve"}>
+                Approve…
+              </Button>
+              <Button variant="danger" onClick={() => choose("reject")} disabled={heldBy !== null} aria-pressed={mode === "reject"}>
+                Reject…
+              </Button>
+            </>
+          )}
+          {workflow.previous_stage && (
+            <Button onClick={() => choose("revert")} disabled={heldBy !== null} aria-pressed={mode === "revert"}>
+              Revert to {statusLabel(workflow.previous_stage)}…
+            </Button>
+          )}
+        </div>
+        {mode && (
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              act.mutate();
+            }}
+            className="space-y-2 border-t pt-4"
+          >
+            <label className="block">
+              <span className="text-sm font-bold">
+                {mode === "revert"
+                  ? "Mandatory reason for reverting"
+                  : needsReason
+                    ? "Reason (you differ from the recommendation)"
+                    : "Reason (optional: the recommendation's reason is kept)"}
+              </span>
+              <textarea
+                required={needsReason}
+                minLength={needsReason ? 5 : undefined}
+                value={text}
+                onChange={(e) => setText(e.target.value)}
+                rows={4}
+                className={textareaClass}
+              />
+            </label>
+            {error && <p className="text-sm text-fail">{error}</p>}
             <Button
               type="submit"
               variant={mode === "approve" ? "approve" : mode === "reject" ? "danger" : "primary"}
               disabled={act.isPending}
               className="w-full"
             >
-              {confirmLabel[mode]}
+              {mode === "revert" ? "Revert the case" : mode === "approve" ? "Approve application" : "Reject application"}
             </Button>
           </form>
         )}
       </div>
+    </Panel>
+  );
+}
+
+/** The competent authority schedules the hearing, then upholds or overturns the rejection. */
+function AppealActions({ app, workflow }: { app: ApplicationDetail; workflow: Workflow }) {
+  const { user } = useAuth();
+  const invalidate = useInvalidateCase(app.id);
+  const [hearing, setHearing] = useState("");
+  const [outcome, setOutcome] = useState<"uphold" | "overturn" | null>(null);
+  const [reason, setReason] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const appeal = workflow.appeal;
+  const onDone = () => setTimeout(invalidate, 800);
+
+  const schedule = useMutation({
+    mutationFn: () => scheduleAppealHearing(app.id, hearing),
+    onSuccess: onDone,
+    onError: (e) => setError(e.message),
+  });
+  const decide = useMutation({
+    mutationFn: () => decideAppeal(app.id, outcome ?? "uphold", reason),
+    onSuccess: onDone,
+    onError: (e) => setError(e.message),
+  });
+
+  return (
+    <Panel title="Appeal">
+      <div className="space-y-4 px-5 py-4">
+        {appeal && <p className="whitespace-pre-line text-sm">{appeal.grounds}</p>}
+        {!appeal?.hearing_on ? (
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              schedule.mutate();
+            }}
+            className="space-y-2"
+          >
+            <label className="block">
+              <span className="text-sm font-bold">Hearing date</span>
+              <input
+                type="date"
+                required
+                value={hearing}
+                onChange={(e) => setHearing(e.target.value)}
+                disabled={user?.role !== "competent_authority"}
+                className={inputClass}
+              />
+            </label>
+            {error && <p className="text-sm text-fail">{error}</p>}
+            <Button type="submit" disabled={!hearing || schedule.isPending || user?.role !== "competent_authority"}>
+              Schedule hearing
+            </Button>
+          </form>
+        ) : (
+          <div className="space-y-3">
+            <p className="text-sm text-muted">Hearing on {dateText(appeal.hearing_on)}.</p>
+            {user?.role === "competent_authority" && (
+              <div className="grid gap-2">
+                <Button variant="approve" onClick={() => setOutcome("overturn")} aria-pressed={outcome === "overturn"}>
+                  Overturn…
+                </Button>
+                <Button variant="danger" onClick={() => setOutcome("uphold")} aria-pressed={outcome === "uphold"}>
+                  Uphold the rejection…
+                </Button>
+              </div>
+            )}
+            {outcome && (
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  decide.mutate();
+                }}
+                className="space-y-2 border-t pt-4"
+              >
+                <label className="block">
+                  <span className="text-sm font-bold">Reasons for the appeal decision</span>
+                  <textarea required minLength={5} value={reason} onChange={(e) => setReason(e.target.value)} rows={4} className={textareaClass} />
+                </label>
+                {error && <p className="text-sm text-fail">{error}</p>}
+                <Button type="submit" variant="primary" disabled={decide.isPending} className="w-full">
+                  {outcome === "overturn" ? "Overturn the rejection" : "Uphold the rejection"}
+                </Button>
+              </form>
+            )}
+          </div>
+        )}
+      </div>
+    </Panel>
+  );
+}
+
+/** The institution may appeal a rejection until the window closes, with its grounds. */
+function InstitutionAppeal({ app, workflow }: { app: ApplicationDetail; workflow: Workflow }) {
+  const invalidate = useInvalidateCase(app.id);
+  const [grounds, setGrounds] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const act = useMutation({
+    mutationFn: () => fileAppeal(app.id, grounds),
+    onSuccess: () => {
+      setGrounds("");
+      setTimeout(invalidate, 800);
+    },
+    onError: (e) => setError(e.message),
+  });
+  return (
+    <Panel title="Appeal this decision">
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          act.mutate();
+        }}
+        className="space-y-3 px-5 py-4"
+      >
+        <p className="text-sm text-muted">
+          You can appeal until {dateText(workflow.decision?.appeal_until?.slice(0, 10))}. Say why the
+          decision should change.
+        </p>
+        <textarea
+          required
+          minLength={20}
+          value={grounds}
+          onChange={(e) => setGrounds(e.target.value)}
+          rows={5}
+          className={textareaClass}
+          aria-label="Grounds for appeal"
+        />
+        {error && <p className="text-sm text-fail">{error}</p>}
+        <Button type="submit" disabled={act.isPending} className="w-full">
+          Send appeal
+        </Button>
+      </form>
     </Panel>
   );
 }

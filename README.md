@@ -126,10 +126,11 @@ the demo accounts. The password for all of them is `wasp1234`.
 | Role | Email | Can |
 |---|---|---|
 | Institution | institution@wasp.dev | Create applications, upload documents, submit, respond to clarifications |
-| Reviewer | reviewer@wasp.dev | Work queue, claim and assign cases, findings, clarifications, decisions, handbook search |
+| Reviewer | reviewer@wasp.dev | Work queue, claim and assign cases, findings, clarifications, recommendations, handbook search |
+| Competent authority | authority@wasp.dev | Decides cases ready for decision and appeals (hearing date, uphold or overturn). Cannot review or recommend |
 | Reviewer (second) | reviewer2@wasp.dev | The same, so cases have someone else to be assigned to |
 | Committee officer | committee@wasp.dev | The queue of cases at an EVC or SAC/SHC stage; read-only findings; advance their own stage. Never reviews findings, clarifies, approves or rejects |
-| Administrator | admin@wasp.dev | Everything a reviewer can, plus change a case's route, load handbooks and verify rules |
+| Administrator | admin@wasp.dev | Everything a reviewer can, plus change a case's route, load handbooks and verify rules. Recommends and reverts like a reviewer, but never decides a case |
 | Administrator (second) | admin2@wasp.dev | The same. Approves a change proposed by admin@wasp.dev, since a proposer cannot approve their own |
 
 To try the full story with prepared documents:

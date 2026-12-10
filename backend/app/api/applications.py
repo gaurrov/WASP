@@ -200,7 +200,9 @@ def load_application(db: Session, application_id: uuid.UUID, user: User) -> Appl
         raise HTTPException(status_code=404, detail="Application not found")
     if user.role == UserRole.INSTITUTION and application.institution_id != user.institution_id:
         raise HTTPException(status_code=404, detail="Application not found")
-    if user.role == UserRole.REVIEWER and application.status == ApplicationStatus.DRAFT:
+    if user.role in (UserRole.REVIEWER, UserRole.COMPETENT_AUTHORITY) and (
+        application.status == ApplicationStatus.DRAFT
+    ):
         raise HTTPException(status_code=404, detail="Application not found")
     if user.role == UserRole.COMMITTEE_OFFICER and not committee_can_see(db, application, user):
         raise HTTPException(status_code=404, detail="Application not found")
@@ -451,7 +453,7 @@ def list_applications(
     )
     if user.role == UserRole.INSTITUTION:
         query = query.where(Application.institution_id == user.institution_id)
-    elif user.role == UserRole.REVIEWER:
+    elif user.role in (UserRole.REVIEWER, UserRole.COMPETENT_AUTHORITY):
         query = query.where(Application.status != ApplicationStatus.DRAFT)
     elif user.role == UserRole.COMMITTEE_OFFICER:
         query = query.where(committee_visibility(user))
@@ -524,7 +526,14 @@ def region_stats(
 def get_applications_analytics(
     user: Annotated[
         User,
-        Depends(require_roles(UserRole.REVIEWER, UserRole.COMMITTEE_OFFICER, UserRole.ADMIN)),
+        Depends(
+            require_roles(
+                UserRole.REVIEWER,
+                UserRole.COMMITTEE_OFFICER,
+                UserRole.ADMIN,
+                UserRole.COMPETENT_AUTHORITY,
+            )
+        ),
     ],
     db: DB,
     state: str | None = None,
@@ -550,7 +559,7 @@ def get_applications_analytics(
     by_route: dict[str, int] = {}
     buckets = {"0–7 days": 0, "8–15 days": 0, "16–30 days": 0, "30+ days": 0}
     by_state: dict[str, dict] = {}
-    decided = {ApplicationStatus.APPROVED, ApplicationStatus.REJECTED}
+    decided = {ApplicationStatus.APPROVED, ApplicationStatus.REJECTED, ApplicationStatus.CLOSED}
     pending_count = 0
 
     for app, state in rows:
@@ -575,7 +584,7 @@ def get_applications_analytics(
 
         if app.status == ApplicationStatus.APPROVED:
             st["approved"] += 1
-        elif app.status == ApplicationStatus.REJECTED:
+        elif app.status in (ApplicationStatus.REJECTED, ApplicationStatus.CLOSED):
             st["rejected"] += 1
         else:
             st["pending"] += 1
@@ -640,7 +649,9 @@ def upload_document(
     compliance_update = application.status not in EDITABLE_STATUSES and is_compliance_update(
         db, application, replaces_id
     )
-    if not compliance_update:
+    # An appeal can add new evidence (never a replacement) while it is open.
+    appeal_upload = application.status == ApplicationStatus.APPEAL_FILED and replaces_id is None
+    if not compliance_update and not appeal_upload:
         require_editable(application)
 
     replaced: Document | None = None

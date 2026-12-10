@@ -148,7 +148,11 @@ def test_average_days_per_stage_comes_from_the_audit_trail(client, world):
     app_id = case(client, world, "Chennai One")
     reviewer = world["reviewer"]
     clear_scrutiny(client, reviewer, app_id)
-    assert advance(client, reviewer, app_id).status_code == 202
+    recommend = {"recommendation": "reject", "reason": "Faculty strength is below the norm."}
+    assert (
+        post(client, reviewer, f"applications/{app_id}/recommendation", recommend).status_code
+        == 202
+    )
     rows = export(client, reviewer, "summary").json()["stage_times"]
     labels = [s["label"] for s in rows]
     assert len(labels) == len(set(labels))  # submitted and processing share one row
