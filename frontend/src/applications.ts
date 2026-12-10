@@ -1,4 +1,4 @@
-import { api, apiJson, tokenStore } from "./api";
+import { api, apiJson, query, tokenStore } from "./api";
 
 export type WorkflowRoute = "scrutiny_only" | "scrutiny_evc" | "evc_sac_shc";
 
@@ -158,13 +158,32 @@ export const fetchApplicationTypes = () => api<ApplicationType[]>("/application-
 export const fetchApplications = () => api<ApplicationSummary[]>("/applications");
 export const fetchApplication = (id: string) => api<ApplicationDetail>(`/applications/${id}`);
 
+export interface StateStats {
+  state: string;
+  total: number;
+  pending: number;
+  approved: number;
+  rejected: number;
+  oldest_pending_days: number | null;
+}
+
+export interface RegionStats extends Omit<StateStats, "state"> {
+  code: string;
+  name: string;
+  office: string | null;
+  states: StateStats[];
+}
+
 export interface Analytics {
   total_submitted: number;
   pending_count: number;
   by_stage: Record<string, number>;
   by_route: Record<string, number>;
   ageing_buckets: { bucket: string; count: number }[];
-  by_region: { region: string; total: number; pending: number; approved: number; rejected: number }[];
+  by_region: RegionStats[];
+  regions_version: number;
+  regions_provisional: boolean;
+  regions_note: string;
 }
 
 export const fetchAnalytics = () => api<Analytics>("/applications/analytics");
@@ -236,7 +255,8 @@ export interface StaffUser {
   role: "reviewer" | "committee_officer" | "admin";
 }
 
-export const fetchQueues = () => api<Queues>("/queues");
+export const fetchQueues = (params: { state?: string; region?: string } = {}) =>
+  api<Queues>(`/queues${query(params)}`);
 export const fetchStaff = () => api<StaffUser[]>("/users");
 export const claimCase = (id: string) =>
   api<ApplicationSummary>(`/applications/${id}/claim`, { method: "POST" });
@@ -532,3 +552,8 @@ export const resolveAlert = (id: string, note: string) =>
 
 export const runMonitoringScan = (asOf?: string) =>
   apiJson<Record<string, number | string>>("/monitoring/scan", "POST", asOf ? { as_of: asOf } : {});
+
+// A region code from a link is only sent to the API when the staff member's region list has it.
+// "unmapped" is always valid, even when no case is in it yet (the list omits empty regions).
+export const knownRegion = (code: string | null | undefined, analytics?: Analytics) =>
+  !code || code === "unmapped" || (analytics?.by_region.some((r) => r.code === code) ?? false);

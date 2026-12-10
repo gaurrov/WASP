@@ -254,3 +254,43 @@ def test_lease_risk_skips_cases_without_a_land_document(client, make_user, world
     case(client, world, "No land")  # no land document, so nothing to assess
     rows = client.get("/api/reports/lease-risk", headers=auth_headers(world["reviewer"])).json()
     assert [r["tier"] for r in rows] == ["within_180"]
+
+
+def test_region_filters_queues_reports_and_analytics_and_is_audited(client, world):
+    case(client, world, "Chennai One", "Tamil Nadu")  # southern
+    case(client, world, "Pune One", "Maharashtra")  # western
+    case(client, world, "Atlantis One", "Atlantis")  # not in any region
+    reviewer = world["reviewer"]
+
+    def get(path, **params):
+        return client.get(path, params=params, headers=auth_headers(reviewer))
+
+    assert get("/api/reports/summary", region="southern").json()["region"] == "southern"
+    assert get("/api/reports/summary", region="southern").json()["applications"] == 1
+    assert get("/api/reports/summary", region="unmapped").json()["applications"] == 1
+    assert get("/api/reports/summary", region="atlantis").status_code == 422
+    stats = get("/api/applications/analytics", region="southern").json()
+    assert [r["code"] for r in stats["by_region"] if r["total"]] == ["southern"]
+    southern = next(r for r in stats["by_region"] if r["code"] == "southern")
+    assert southern["states"][0]["state"] == "Tamil Nadu"
+    unmapped = next(
+        r for r in get("/api/applications/analytics").json()["by_region"] if r["code"] == "unmapped"
+    )
+    assert [s["state"] for s in unmapped["states"]] == ["Atlantis"]
+    assert get("/api/queues", region="western").status_code == 200
+    export(client, world["admin"], "applications.csv", region="southern")
+    assert _exports()[-1].payload["filters"]["region"] == "southern"
+
+
+def test_a_state_variant_with_case_and_spaces_lands_in_one_row(client, world):
+    case(client, world, "Chennai One", "Tamil Nadu")
+    case(client, world, "Chennai Two", "  tamil NADU ")
+    stats = client.get(
+        "/api/applications/analytics",
+        params={"region": "southern"},
+        headers=auth_headers(world["reviewer"]),
+    ).json()
+    southern = next(r for r in stats["by_region"] if r["code"] == "southern")
+    assert southern["total"] == 2
+    assert [s["total"] for s in southern["states"]] == [2]
+    assert southern["states"][0]["state"] == "Tamil Nadu"

@@ -39,7 +39,7 @@ from app.models.enums import (
 )
 from app.public import case_reference
 from app.queues import DECIDED, committee_visibility, owner_of, waiting_since_map
-from app.regions import in_state
+from app.regions import in_region, in_state
 
 BOM = "﻿"
 # A spreadsheet reads a cell that starts with one of these as a formula (CSV injection).
@@ -95,6 +95,7 @@ class Filters:
     status: str | None = None
     route: str | None = None
     state: str | None = None
+    region: str | None = None
     date_from: date | None = None
     date_to: date | None = None
 
@@ -104,6 +105,7 @@ class Filters:
             "status": self.status,
             "route": self.route,
             "state": self.state,
+            "region": self.region,
             "date_from": self.date_from.isoformat() if self.date_from else None,
             "date_to": self.date_to.isoformat() if self.date_to else None,
         }
@@ -161,6 +163,8 @@ def case_query(user: User, filters: Filters) -> Select:
         query = query.where(Application.status == ApplicationStatus(filters.status))
     if filters.route:
         query = query.where(Application.workflow_route == WorkflowRoute(filters.route))
+    if filters.region:
+        query = query.where(in_region(filters.region))
     if filters.state:
         query = query.where(in_state(filters.state))
     if filters.date_from:
@@ -205,6 +209,8 @@ def alert_rows(db: Session, visible_alerts: Select, filters: Filters) -> list[li
     """`visible_alerts` is the alerts module's own scoped query (alert, institution,
     application), so who may see which alert stays defined in one place."""
     query = visible_alerts.where(Application.status != ApplicationStatus.DRAFT)
+    if filters.region:
+        query = query.where(in_region(filters.region))
     if filters.state:
         query = query.where(in_state(filters.state))
     if filters.date_from:

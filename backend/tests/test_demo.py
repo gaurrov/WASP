@@ -84,9 +84,12 @@ def test_rehearse_resets_only_before_each_run(monkeypatch):
         scenario, "run", lambda: SimpleNamespace(app_id="case", timings={}, detected={})
     )
     monkeypatch.setattr(committee, "run", lambda: SimpleNamespace(timings={}, detected={}))
+    spreads = []
+    monkeypatch.setattr(ops, "spread", lambda: spreads.append(1))
     assert cli.rehearse(2) == 0
     assert len(resets) == 2
     assert tampered == ["case", "case"]
+    assert spreads == [1]  # once, after the runs
 
 
 def test_reset_clears_the_outage():
@@ -95,3 +98,47 @@ def test_reset_clears_the_outage():
     set_outage(True)
     ops.reset()
     assert not outage_active()
+
+
+def test_spread_adds_one_case_per_extra_institution_and_is_idempotent(monkeypatch):
+    cases: dict[str, list] = {}
+
+    class FakeClient:
+        def __init__(self, role):
+            self.role = role
+
+        def get(self, path, **params):
+            return cases.get(self.role, [])
+
+        def post(self, path, json=None, expect=(200, 201, 202)):
+            if path == "/applications":
+                cases.setdefault(self.role, []).append({"id": "case"})
+                return {"id": "case"}
+            return {}
+
+    monkeypatch.setattr(ops, "Client", FakeClient)
+    monkeypatch.setattr(ops, "require_dev", lambda: None)
+    ops.spread()
+    ops.spread()
+    assert sum(len(v) for v in cases.values()) == 3
+
+
+def test_a_failing_spread_is_reported_as_a_failed_rehearsal(monkeypatch, capsys):
+    from types import SimpleNamespace
+
+    from app.demo import __main__ as cli
+    from app.demo import committee
+
+    monkeypatch.setattr(ops, "reset", lambda: None)
+    monkeypatch.setattr(ops, "tamper_check", lambda app_id: None)
+    monkeypatch.setattr(
+        scenario, "run", lambda: SimpleNamespace(app_id="case", timings={}, detected={})
+    )
+    monkeypatch.setattr(committee, "run", lambda: SimpleNamespace(timings={}, detected={}))
+
+    def boom():
+        raise RuntimeError("no institution user")
+
+    monkeypatch.setattr(ops, "spread", boom)
+    assert cli.rehearse(1) == 1
+    assert "FAILED" in capsys.readouterr().out

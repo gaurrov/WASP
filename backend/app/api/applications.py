@@ -34,7 +34,15 @@ from app.queues import (
     committee_visibility,
     owner_of,
 )
-from app.regions import in_state
+from app.regions import (
+    UNMAPPED,
+    RegionParam,
+    in_region,
+    in_state,
+    load_regions,
+    normalise_state,
+    region_of,
+)
 from app.routing import derive_route
 from app.storage import get_s3
 from app.workflow.tasks import send_event
@@ -424,7 +432,9 @@ def create_application(body: ApplicationCreate, user: InstitutionUser, db: DB) -
 
 
 @router.get("/applications", response_model=list[ApplicationSummary])
-def list_applications(user: CurrentUser, db: DB, state: str | None = None) -> list[dict]:
+def list_applications(
+    user: CurrentUser, db: DB, state: str | None = None, region: RegionParam = None
+) -> list[dict]:
     doc_count = (
         select(func.count(Document.id))
         .where(
@@ -447,6 +457,8 @@ def list_applications(user: CurrentUser, db: DB, state: str | None = None) -> li
         query = query.where(committee_visibility(user))
     if state and user.role != UserRole.INSTITUTION:
         query = query.where(in_state(state))
+    if region and user.role != UserRole.INSTITUTION:
+        query = query.where(in_region(region))
     return [to_summary(a, name, n, user) for a, name, n in db.execute(query)]
 
 
@@ -455,12 +467,25 @@ class AgeingBucketOut(BaseModel):
     count: int
 
 
-class RegionStatsOut(BaseModel):
-    region: str
+class StateStatsOut(BaseModel):
+    state: str
     total: int
     pending: int
     approved: int
     rejected: int
+    oldest_pending_days: int | None
+
+
+class RegionStatsOut(BaseModel):
+    code: str
+    name: str
+    office: str | None
+    total: int
+    pending: int
+    approved: int
+    rejected: int
+    oldest_pending_days: int | None
+    states: list[StateStatsOut]
 
 
 class AnalyticsOut(BaseModel):
@@ -470,6 +495,29 @@ class AnalyticsOut(BaseModel):
     by_route: dict[str, int]
     ageing_buckets: list[AgeingBucketOut]
     by_region: list[RegionStatsOut]
+    regions_version: int
+    regions_provisional: bool
+    regions_note: str
+
+
+def region_stats(
+    code: str, name: str, office: str | None, states: list[tuple[str, dict]]
+) -> RegionStatsOut:
+    rows = [
+        StateStatsOut(**st) for _, st in sorted(states, key=lambda kv: (-kv[1]["total"], kv[0]))
+    ]
+    oldest = [r.oldest_pending_days for r in rows if r.oldest_pending_days is not None]
+    totals = {
+        k: sum(getattr(r, k) for r in rows) for k in ("total", "pending", "approved", "rejected")
+    }
+    return RegionStatsOut(
+        code=code,
+        name=name,
+        office=office,
+        oldest_pending_days=max(oldest, default=None),
+        states=rows,
+        **totals,
+    )
 
 
 @router.get("/applications/analytics", response_model=AnalyticsOut)
@@ -480,8 +528,10 @@ def get_applications_analytics(
     ],
     db: DB,
     state: str | None = None,
+    region: RegionParam = None,
 ) -> AnalyticsOut:
-    """Submitted applications by stage and route, pending ones by age, and counts by state."""
+    """Submitted applications by stage and route, pending ones by age, and counts by region and
+    state. Every region is always listed; unmapped states appear only when there are any."""
     query = (
         select(Application, Institution.state)
         .join(Institution, Institution.id == Application.institution_id)
@@ -492,12 +542,14 @@ def get_applications_analytics(
         query = query.where(committee_visibility(user), Application.status.in_(COMMITTEE_STAGES))
     if state:
         query = query.where(in_state(state))
+    if region:
+        query = query.where(in_region(region))
     rows = list(db.execute(query))
     now = datetime.now(UTC)
     by_stage: dict[str, int] = {}
     by_route: dict[str, int] = {}
     buckets = {"0–7 days": 0, "8–15 days": 0, "16–30 days": 0, "30+ days": 0}
-    regions: dict[str, dict[str, int]] = {}
+    by_state: dict[str, dict] = {}
     decided = {ApplicationStatus.APPROVED, ApplicationStatus.REJECTED}
     pending_count = 0
 
@@ -507,16 +559,26 @@ def get_applications_analytics(
         by_stage[st_val] = by_stage.get(st_val, 0) + 1
         by_route[rt_val] = by_route.get(rt_val, 0) + 1
 
-        region = (state or "Unspecified").strip() or "Unspecified"
-        reg = regions.setdefault(region, {"total": 0, "pending": 0, "approved": 0, "rejected": 0})
-        reg["total"] += 1
+        key = normalise_state(state) or "unspecified"  # the same key as the SQL state filter
+        st = by_state.setdefault(
+            key,
+            {
+                "state": (state or "").strip() or "Unspecified",
+                "total": 0,
+                "pending": 0,
+                "approved": 0,
+                "rejected": 0,
+                "oldest_pending_days": None,
+            },
+        )
+        st["total"] += 1
 
         if app.status == ApplicationStatus.APPROVED:
-            reg["approved"] += 1
+            st["approved"] += 1
         elif app.status == ApplicationStatus.REJECTED:
-            reg["rejected"] += 1
+            st["rejected"] += 1
         else:
-            reg["pending"] += 1
+            st["pending"] += 1
 
         if app.status not in decided:
             pending_count += 1
@@ -524,6 +586,8 @@ def get_applications_analytics(
             if anchor.tzinfo is None:
                 anchor = anchor.replace(tzinfo=UTC)
             age_days = max(0, (now - anchor).days)
+            oldest = st["oldest_pending_days"]
+            st["oldest_pending_days"] = age_days if oldest is None else max(oldest, age_days)
             if age_days <= 7:
                 buckets["0–7 days"] += 1
             elif age_days <= 15:
@@ -533,16 +597,26 @@ def get_applications_analytics(
             else:
                 buckets["30+ days"] += 1
 
+    spec = load_regions()
+    grouped: dict[str, list[tuple[str, dict]]] = {}
+    for label, st in by_state.items():
+        grouped.setdefault(region_of(label), []).append((label, st))
+    by_region = [
+        region_stats(r.code, r.name, r.office, grouped.get(r.code, [])) for r in spec.regions
+    ]
+    if UNMAPPED in grouped:
+        by_region.append(region_stats(UNMAPPED, "Unmapped", None, grouped[UNMAPPED]))
+
     return AnalyticsOut(
         total_submitted=len(rows),
         pending_count=pending_count,
         by_stage=by_stage,
         by_route=by_route,
         ageing_buckets=[AgeingBucketOut(bucket=k, count=v) for k, v in buckets.items()],
-        by_region=[
-            RegionStatsOut(region=r, **vals)
-            for r, vals in sorted(regions.items(), key=lambda kv: (-kv[1]["total"], kv[0]))
-        ],
+        by_region=by_region,
+        regions_version=spec.version,
+        regions_provisional=spec.status == "provisional",
+        regions_note=spec.note,
     )
 
 

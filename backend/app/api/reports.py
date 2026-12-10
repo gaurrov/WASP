@@ -42,6 +42,7 @@ from app.models import (
 from app.models.enums import AlertStatus, ApplicationStatus, UserRole, WorkflowRoute
 from app.monitoring.scan import OPEN
 from app.public import case_reference
+from app.regions import RegionParam
 
 router = APIRouter(prefix="/reports", tags=["reports"])
 DB = Annotated[Session, Depends(get_db)]
@@ -56,6 +57,7 @@ def filters_from(
     status: ApplicationStatus | None = None,
     route: WorkflowRoute | None = None,
     state: Annotated[str | None, Query(max_length=64)] = None,
+    region: RegionParam = None,
     date_from: date | None = None,
     date_to: date | None = None,
 ) -> reports.Filters:
@@ -65,6 +67,7 @@ def filters_from(
         status=status.value if status else None,
         route=route.value if route else None,
         state=state.strip() if state and state.strip() else None,
+        region=region,
         date_from=date_from,
         date_to=date_to,
     )
@@ -324,6 +327,7 @@ class SummaryOut(BaseModel):
     # Notification delivery trouble is the admin's and reviewers' concern; not shown to others.
     notification_failures: dict[str, int] | None
     state: str | None
+    region: str | None
 
 
 @router.get("/summary", response_model=SummaryOut)
@@ -377,6 +381,7 @@ def summary(user: Staff, db: DB, filters: FilterParams) -> SummaryOut:
             None if user.role == UserRole.COMMITTEE_OFFICER else reports.delivery_failures(db)
         ),
         state=filters.state,
+        region=filters.region,
     )
 
 
