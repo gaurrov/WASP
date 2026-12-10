@@ -10,8 +10,8 @@ Each stage leaves the system where that part of the live demo starts, so `load -
   claimed      the committee officer claims it; they can't approve or reject
   visit_booked the visit is booked for today (so it can truthfully be recorded as done today)
   milestones   visit done, report uploaded, recommendation recorded
-  advanced     the committee officer advances the case; the reviewer now holds it
-  approved     the reviewer approves; the institution is told; nothing is stuck in the outbox
+  advanced     the committee officer advances the case; the competent authority now holds it
+  approved     the authority approves; the institution is told; nothing is stuck in the outbox
   undertaking  the institution evidences the approval's condition; the reviewer accepts it, and the
                case stays approved
   public       a logged-out visitor finds the institution and tracks the case

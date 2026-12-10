@@ -1,228 +1,240 @@
-# WASP — demo playbook
+# Demo script
 
-A 7-minute live demo of the full story, with preparation, a run sheet, fallbacks and Q&A prep.
-Every step below is also executed and asserted by `python -m app.demo rehearse`.
-Measured numbers for the pitch are in [METRICS.md](METRICS.md).
+One five-minute script, then optional extras. Run the script first. Use the extras only if there
+is time or someone asks.
+
+Every step in the main script is run by `python -m app.demo rehearse`, which fails loudly if one
+of them misbehaves. Each extra says whether `rehearse` asserts it. Measured numbers for the pitch are
+in [METRICS.md](METRICS.md).
 
 ---
 
-## 1. The day before (with internet)
+## Before the day
 
 ```bash
-git pull && docker compose up -d --build          # images, migrations, seed
-docker compose exec backend python -m app.demo prefetch    # demo PDFs + embedding model
-docker compose exec backend python -m app.demo preflight   # everything green?
-docker compose exec backend python -m app.demo rehearse --times 5
+git pull && docker compose up -d --build                    # images, migrations, seed
+docker compose exec backend python -m app.demo prefetch     # demo PDFs and the embedding model
+docker compose exec backend python -m app.demo preflight    # everything green?
+docker compose exec backend python -m app.demo rehearse --times 3
 ```
 
-- If you have the official APH 2024-27 PDF: load it (README → *Loading the AICTE handbook*) and
-  verify the three draft rules on the **Rules** page. Citations then show real clauses and the
-  "provisional" badges disappear. If not, keep the badges and say so (it's a strength, see Q&A).
-- Prove it works offline, exactly as it will at the venue:
+- Prove it runs with no network, as it will at the venue:
   ```bash
   docker compose -f docker-compose.yml -f docker-compose.offline.yml up -d --force-recreate
-  docker compose exec backend python -m app.demo rehearse --times 3
+  docker compose exec backend python -m app.demo rehearse --times 1
   ```
-- Record a backup screen capture of the whole run sheet (section 3) in case the laptop fails.
-- Laptop: disable sleep/updates/notifications, plug in, close Docker-heavy apps.
+- Record a backup screen capture of the main script in case the laptop fails.
+- Laptop: turn off sleep, updates and notifications; plug in; close Docker-heavy apps.
+- If the official APH 2024-27 is loaded and verified, the citations show real clauses and the
+  provisional badges go away. If not, keep the badges and say so. That is the honest state, and
+  the Q&A below covers it.
 
-## 2. At the venue (10 minutes before)
+## At the venue
 
 ```bash
 docker compose -f docker-compose.yml -f docker-compose.offline.yml up -d
 docker compose exec backend python -m app.demo preflight
-docker compose exec backend python -m app.demo load --stage draft     # resets, then preloads
+docker compose exec backend python -m app.demo load --stage draft    # resets, then preloads
 ```
 
-`load --stage draft` creates ABC Institute's application with all 41 documents uploaded and
-extracted, **except** the building certificate. Uploading 41 files by hand on stage wastes a
-minute; showing them already there doesn't.
+`load --stage draft` creates ABC Institute's application with 41 documents uploaded and extracted,
+except the building certificate. Uploading 41 files on stage wastes a minute.
 
-Open three browser windows (each origin keeps its own login):
+Open three windows. Each origin keeps its own login:
 
-| Window | URL | Log in as |
+| Window | URL | Sign in as |
 |---|---|---|
 | Institution | http://localhost:5173 | institution@wasp.dev |
 | Reviewer | http://127.0.0.1:5173 | reviewer@wasp.dev |
-| Admin | private/incognito window, http://localhost:5173 | admin@wasp.dev |
+| Competent authority | a private window at http://localhost:5173 | authority@wasp.dev |
 
-Password for all: `wasp1234`. Two more accounts exist for the queue demo below:
-`reviewer2@wasp.dev` (a second reviewer to assign cases to), `authority@wasp.dev` (the competent authority, who decides), and `committee@wasp.dev` (a committee
-officer, who only ever sees cases at an EVC or SAC/SHC stage). Have `data/synthetic/abc_institute/` open in the file picker.
+Keep `data/synthetic/abc_institute/` open in the file picker.
 
-## 3. Run sheet (~7 min)
+### Accounts
 
-| # | Time | Window | Do | Say |
-|---|---|---|---|---|
-| 1 | 0:00 | Institution | Open the application. Point at the checklist, field counts, "3 to verify" on `certificate_09.pdf`. | "An institution has uploaded 41 documents. WASP has already read every one: native text, and OCR for scans." |
-| 2 | 0:40 | Institution | Click `certificate_09.pdf`. Click the amber *Holder name*. | "This is a bad photocopy. Every value is linked to where it was read on the page, with a confidence. Below 80% it's never trusted: it goes to a human." |
-| 3 | 1:20 | Institution | Back → **Submit for review** (side panel) → accept the missing-document warning. | "They submit with a document missing. We don't block; we record it." |
-| 4 | 1:40 | Reviewer | Work queue → *Unassigned* → **Claim** the application, then open it. Walk the findings top-down. Click one evidence chip. | "Seven rules ran in under a second. Missing building certificate. 3 of 20 faculty have no certificate. 'S. Priya' versus 'S. Priyaa'. 20 faculty for 480 students against 1:20. Fire NOC expiring in 30 days. Each finding shows its evidence, and the clause it enforces." |
-| 5 | 2:50 | Reviewer | Point at a **provisional** badge and its *where this norm comes from*. | "Rules encoding AICTE norms stay provisional until an officer verifies them against the handbook clause. The system never pretends a number is official." |
-| 6 | 3:10 | Reviewer | **Request clarification…** → type a short message → send. | "The case is now paused, waiting for the institution, and the clock starts on their response." |
-| 7 | 3:30 | Institution | Refresh. Banner + alert badge. **Replace** `certificate_02.pdf` with `certificate_02_corrected.pdf`; **Upload** `building_certificate.pdf` → **Resubmit**. | "They fix exactly what was asked." |
-| 8 | 4:15 | Reviewer | Refresh. Point at **"Round 2: re-checked 3 of 7 rules"**. | "Only the rules those two documents can affect re-ran. The other four results are carried over, untouched. That's what makes continuous checking cheap at scale." |
-| 9 | 4:45 | Reviewer | Override the remaining findings with one-line reasons → **Recommend approval** → note. | "Approval is impossible until every open finding has a human decision with a reason. AI extracts and checks; people recommend and decide." |
-| 9b | 5:00 | Authority | **Decide**: follow the recommendation (no reason needed; it is copied) → **Approve application**. | "The reviewer recommends; a competent authority decides. Departing from the advice needs a written reason." |
-| 10 | 5:25 | Institution | **Alerts** badge → "Fire safety NOC expires in 30 days". | "Approval isn't the end. WASP keeps watching." |
-| 11 | 5:45 | Admin | **Alerts** → *Check as of* a date 40 days ahead → **Run monitoring now**. | "Fast-forward 40 days: the NOC has expired, the alert is critical and escalated." |
-| 12 | 6:10 | Institution | Alert → **Upload renewal** → `fire_noc_renewed.pdf`. Show it moved to *Resolved*. | "A renewed certificate closes the alert by itself. Nobody ticks a box; the data proves it." |
-| 13 | 6:35 | Reviewer | Scroll to the **Audit trail**. | "Every upload, extraction, rule run, review, decision and alert, with who and when." |
-| 14 | 6:55 | Reviewer | **Reports** → **Land lease risk**. Point at the case on leased land, its last safe admission date and the *within 180 days* tag. Then open the case's validity panel. | "The campus is leased, so the lease has to outlast the course. This is the last date a student can be admitted and still finish inside it. The rule is a draft: its course lengths are a working table, not yet checked against the handbook." |
+All use the password `wasp1234`.
 
-### Optional: regional heatmap (~2 min, after step 3)
+| Email | Role | Notes |
+|---|---|---|
+| institution@wasp.dev | Institution | ABC Institute, the demo case |
+| institution2@wasp.dev, institution3@wasp.dev, institution4@wasp.dev | Institution | Deccan, Hooghly and Gomti, for the regional heatmap |
+| reviewer@wasp.dev | Reviewer | Tamil Nadu |
+| reviewer2@wasp.dev | Reviewer | A second reviewer, to assign cases to |
+| committee@wasp.dev | Committee officer | Tamil Nadu; sees committee stages only |
+| authority@wasp.dev | Competent authority | Decides approvals and rejections |
+| admin@wasp.dev | Administrator | Route override, rule changes, outbox |
+| admin2@wasp.dev | Administrator | Approves rule changes proposed by admin@wasp.dev |
 
-Run `docker compose exec backend python -m app.demo spread` if the heatmap is empty. Dashboard: **Pending by region**. Click **Southern**, open its state **Tamil Nadu**, then **Open queue** for the filtered work queue. The region mapping is provisional, and the panel says so.
+---
 
-### Optional: routing and queues (~2 min, after step 3)
+## Main script (5:00)
+
+| Time | Window | Do | Say |
+|---|---|---|---|
+| 0:00 | Institution | Open the application. Point at the checklist and at the amber "Holder name" on `certificate_09.pdf`. Click it: the value is boxed on the page. | "An institution has uploaded 41 documents. WASP has read every one, using native text where there is some and OCR for scans. Every value links to where it was read, with a confidence. Below 80% it is never trusted: it goes to a person." |
+| 0:40 | Institution | **Submit for review**. Accept the warning about the missing building certificate. | "They submit with a document missing. We don't block the submission. We record it as a finding." |
+| 1:10 | Reviewer | Work queue, **Unassigned**, **Claim** the case. Walk the findings top-down. Open one evidence chip. | "Eight rules ran. A missing building certificate. Three faculty with no certificate. 'S. Priya' against 'S. Priyaa'. Too few faculty for the student numbers. A fire NOC expiring in 30 days. Each finding shows its evidence and the clause it relies on." |
+| 1:50 | Reviewer | Point at a **provisional** badge and open where the norm comes from. | "Rules that encode an AICTE norm stay provisional until an officer checks them against the handbook clause. The system doesn't pretend a number is official." |
+| 2:10 | Reviewer | **Request clarification**, type one line, send. | "The case now waits for the institution. The clock for their response has started." |
+| 2:30 | Institution | Refresh. Replace `certificate_02.pdf` with `certificate_02_corrected.pdf`. Upload `building_certificate.pdf`. **Resubmit**. | "They fix exactly what was asked for." |
+| 3:05 | Reviewer | Refresh. Point at **Round 2. Re-checked 3 of 8 rules**. | "Only the rules those two documents can affect ran again. The other five results carried over, unchanged. That is what makes continuous checking affordable." |
+| 3:30 | Reviewer | Override any remaining findings with a one-line reason, then **Recommend approval**, with a note. | "Approval can't happen until every open finding has a human decision and a reason. The AI extracts and checks. People recommend and decide." |
+| 3:55 | Authority | **Decide**: follow the recommendation (the reason is copied), then **Approve application**. | "The reviewer recommends. A competent authority decides. Going against the advice would need a written reason." |
+| 4:15 | Institution | **Alerts** badge: "Fire safety NOC expires in 30 days". | "Approval is not the end. WASP keeps watching." |
+| 4:35 | Administrator | **Alerts**, set **Check as of** to 40 days ahead, **Run monitoring now**. The NOC is now expired: the alert is critical and escalated. | "Forty days later the NOC has expired. The alert is now critical and has escalated." |
+| 4:50 | Institution | Open the alert, **Upload renewal**, choose `fire_noc_renewed.pdf`. The alert moves to *Resolved*. | "A renewed certificate closes the alert on its own. Nobody ticks a box. The data shows the obligation is met." |
+
+The audit trail is one scroll on the case page if there is time: every upload, extraction, rule run,
+review, decision and alert, with who and when.
+
+---
+
+## Optional extras
+
+Each extra is independent. Run them in any order after the main script. "Asserted by rehearse"
+means the rehearsal checks it; the rest are shown live and are not checked.
+
+### A. Regional heatmap and routing (about 2 min). Not asserted
+
+Run `docker compose exec backend python -m app.demo spread` if the heatmap is empty.
 
 | Window | Do | Say |
 |---|---|---|
-| Institution | **New application**. Switch the type (eight provisional types). For *Increase in intake*, tick *accredited* and watch the route drop from expert visit to scrutiny only in **Where this will go**. | "The applicant doesn't choose the route. Rules decide it from the type and the intake, and the panel says which rule and why. It's marked provisional: nobody has checked that mapping against the handbook yet." |
-| Admin | Open a case in scrutiny → **Approval route** → **Change route** with a reason. | "An administrator can override it, with a reason, until the case leaves scrutiny. It's in the audit trail." |
-| Reviewer | **Work queue**: Unassigned, then **Assign** a case to *AICTE reviewer, second*. | "Each stage belongs to a role. Scrutiny is the reviewer's, EVC is the committee's. A case is claimed or assigned, and the assignment clears itself when the case moves to a stage someone else owns." |
-| Committee officer | Sign in as `committee@wasp.dev` (use a case on the *Scrutiny and EVC* route, advanced to EVC). | "Same data, different queue. The committee officer sees only committee stages, can read the findings but can't review, clarify or decide." |
+| Reviewer | Dashboard, **Pending by region**. Click **Southern**, open **Tamil Nadu**, then **Open queue**. | "The regional view starts from the state. The region mapping is provisional, and the panel says so." |
+| Institution | **New application**. Change the type. For *Increase in intake*, tick *accredited* and watch the route change in **Where this will go**. | "The applicant doesn't choose the route. Rules decide it from the type and the intake. The panel says which rule applied, and that it is provisional." |
+| Administrator | Open a case in scrutiny, **Change route** with a reason. | "An administrator can override the route while the case is in scrutiny. It goes in the audit trail." |
+| Reviewer | Work queue, **Assign** a case to *AICTE reviewer, second*. | "Each stage belongs to one role. The assignment clears itself when the case moves to a stage someone else owns." |
 
-Only an administrator changes a route, and the institution never sees who holds its case, only
-the role.
+### B. Expert visit and committee (about 4 min). Asserted by rehearse
 
-### Optional: the committee story (~3 min)
+```bash
+docker compose exec backend python -m app.demo load --story committee --stage visit_booked
+```
 
-Seed a case at the EVC stage: create an *Increase in intake* application (it routes to EVC by rule), submit, review every finding, advance.
-
-| Window | Do | Say |
-|---|---|---|
-| Committee officer | **Suggest panel**, read each member's reasons and who was left out, then **Confirm panel and book visit**. | "Hard rules are never relaxed; the provisional numbers are config; a person confirms." |
-| Committee officer | Open the case, **Claim**. Try **Advance** (disabled, with the reason). Record **Visit scheduled**, **Visit completed**, upload a PDF report, then the **Recommendation**. | "The stage can't be passed with nothing recorded. Milestones go in order, and each one is in the audit trail with who recorded it." |
-| Institution | Open the case. | "The institution sees the visit date and the size of the panel. Not the report, not the recommendation." |
-| Reviewer | Open the case: **EVC recommendation (advisory)**. Advance, then decide. | "The recommendation is advice. Even 'does not support' decides nothing; a reviewer still approves or rejects." |
-| Admin | **Alerts**, run a scan with a date a fortnight ahead. | "A missed milestone raises an alert for the committee, which escalates if nothing happens." |
-
-If a case is held by someone, only they or an administrator can act on it; anyone else is told who holds it.
-
-### Optional: the public portal and reports (~3 min)
+This loads a 300-seat extension, routed to an expert visit by rule, with the visit booked for today.
 
 | Window | Do | Say |
 |---|---|---|
-| Logged out (a private window) | Open `/verify` (the login page links to it). Search *ABC*, open the institution. | "A student or parent can check an approval without an account. They see the name, AICTE ID, place, programme, year and the date. Nothing else: no findings, no documents, no names of reviewers. Only institutions with an approved application appear." |
-| Logged out | **Track an application**: the reference from the case file (for example `EoA/2026-27/2944A6`) and `1-DEMO-0001`. Then try a wrong ID. | "An applicant sees only the step reached. A wrong pair gets the same answer as an unknown case, so references can't be guessed. The page says it is demonstration data." |
-| Admin | **Reports**: filter by region or state, download **Applications (CSV)**, open it. Scroll to the **Audit log** and find the `report exported` event. | "Exports are spreadsheets that can't run formulas, and every export is itself in the audit trail with who took it and how many rows. The state filter is how another regional office would start." |
+| Committee officer | Open the case, **Claim**. Read the **Suggest panel** output and why each member is in or out, then **Confirm panel and book visit**. | "Hard rules are never relaxed. The numbers are provisional configuration. A person confirms the panel." |
+| Committee officer | Record **Visit completed**, upload a PDF report, record the **Recommendation**, then **Advance**. | "The stage can't be passed with a milestone missing. Each milestone is in the audit trail, with who recorded it. The recommendation is advice only." |
+| Institution | Open the case. | "The institution sees the visit date and the panel size. It doesn't see the report or the recommendation." |
+| Competent authority | Read the **EVC recommendation (advisory)**. Use **Approve with conditions**, edit the text if needed. | "The conditions are the authority's words, and the institution sees them. The decision is still a person's." |
+| Institution | Open **Conditions of approval**, upload the evidence against a condition. | "Evidence is attached to the condition. The approval stands while it is reviewed." |
+| Reviewer | **Accept evidence**. | "The condition closes. The case stays approved. Nothing is reopened." |
 
-### Optional: notifications, the journey and the next action (~3 min)
-
-Use the committee case above, with the visit scheduled for a few days ahead.
+### C. Public portal and reports (about 3 min). Lookup asserted by rehearse; reports not asserted
 
 | Window | Do | Say |
 |---|---|---|
-| Institution | Open the case: **Where this case is** (the journey), **What happens next** ("Get ready for the visit on ..."), **Document validity**. The bell shows unread messages; open **Notifications**. | "Where is it, who holds it, what must happen next and by when, in one glance. The institution is told the date, never the panel's names or the recommendation." |
-| Reviewer or committee officer | **Overview**: **Pending tasks** by urgency, with what you are waiting on others for. | "Fewer manual follow-ups: the system says what is overdue and who has it." |
-| Admin | **Notifications > Delivery**: sent count and the dev mailbox preview. Press **Simulate a mailbox outage**, then assign or claim a case, and on the failed row press **Try now (dev)** until it reads *Gave up* (five attempts; the button exists only in dev). **Restore the mailbox**, press **Retry now**. | "A message is never lost: it retries with growing waits, gives up visibly, and an administrator can send it again. The same alert never notifies someone twice." |
-| Admin | `python -m app.demo digest`, then open **Notifications** as the institution. | "One morning summary instead of a message per alert. Only urgent ones interrupt you." |
-| Admin | **Alerts**, scan with a date a fortnight ahead. | "The overdue milestone alert reaches the committee officer, and the escalation reaches the administrator as a notification." |
+| Logged out, a private window | Open `/verify`, search *ABC*, open the institution. | "Anyone can check an approval without an account. They see the name, AICTE ID, place, programme, year and date. Nothing else: no findings, no documents, no reviewers." |
+| Logged out | **Track an application** with the case reference and `1-DEMO-0001`. Try a wrong ID. | "An applicant sees only the step reached. A wrong pair gets the same answer as an unknown case, so references can't be guessed." |
+| Administrator | **Reports**: filter by state, download **Applications (CSV)**. Find the `report exported` event in the audit log. | "Exports can't run formulas, and every export is itself in the audit trail: who took it and how many rows." |
+
+### D. Notifications, the journey and the digest (about 3 min). Partly asserted by rehearse
+
+| Window | Do | Say |
+|---|---|---|
+| Institution | Open the case: **Where this case is**, **What happens next**, **Document validity**. Open **Notifications**. | "Where the case is, who holds it, what happens next and by when, in one place. The institution is told the date, never the panel's names." |
+| Reviewer | **Overview**, **Pending tasks**. | "The system says what is overdue and who the case is waiting on." |
+| Administrator | **Notifications > Delivery**. Press **Simulate a mailbox outage**, assign or claim a case, then on the failed row press **Try now (dev)** until it reads *Gave up*. **Restore the mailbox**, then **Retry now**. | "A message is never lost. It retries with growing waits, gives up visibly, and an administrator can send it again." |
+| Administrator | `docker compose exec backend python -m app.demo digest`, then open **Notifications** as the institution. | "One morning summary instead of a message per alert. Only urgent items interrupt." |
 
 `python -m app.demo preflight` reports the outbox backlog and any dead deliveries.
 
-### Optional: mock government integrations (~2 min)
+### E. Mock government integrations (about 2 min). Not asserted
 
-Mock only. Every output and label says so.
+Every output and label says it is a mock.
 
 | Window | Do | Say |
 |---|---|---|
-| Institution | On **New application**, enter an optional **NSWS reference** (for example `NSW-100200`). | "The lookup is audited. It shows where NSWS would plug in; nothing is sent." |
-| Institution | On a draft case, press **Fetch from DigiLocker (mock)** on the fire NOC. The file is checked like an upload and labelled with its source. | "A fetched certificate goes through the same checks as an upload." |
-| Competent authority | After approval, open **Approval order (PDF)**, then **eSign (mock)**. | "The signature is labelled mock and does not change the status." |
-| Admin | **Notifications > Integrations** shows each adapter's mode and last call. Set `WASP_SANDES_MODE=sandbox`, restart the backend and worker, and approve a case. Sandes fails and the email still arrives. | "Each channel fails on its own; the case is never blocked." |
+| Institution | On **New application**, enter an NSWS reference, for example `NSW-100200`. | "The lookup is audited. It shows where NSWS would connect. Nothing is sent." |
+| Institution | On a draft, press **Fetch from DigiLocker (mock)** for the fire NOC. | "A fetched certificate goes through the same checks as an upload." |
+| Competent authority | After approval, open **Approval order (PDF)**, then **eSign (mock)**. | "The signature is a mock and does not change the status." |
+| Administrator | **Notifications > Integrations** shows each adapter's mode and last call. | "Each channel fails on its own. A failing channel never blocks a case." |
 
-### Optional: fees and deposits, illustrative (~2 min)
+### F. Fees and deposits (about 2 min). Not asserted
 
 Every amount is an illustrative placeholder, not AICTE's fee schedule. Say so each time.
 
-1. Institution: open the approved case, then press **Pay (mock)** in the fees panel. "The server computes the amount. Nothing moves."
-2. Admin: record a **Deposit released** on the same case with a reason. It cannot exceed the deposit held.
-3. Reports: open **Fee ledger reconciliation** and download **Fees (CSV)**. "Each line is audited, and a hand-edited line would appear here."
+1. Institution: open the approved case, press **Pay (mock)** in the fees panel. "The server works out the amount. Nothing moves."
+2. Administrator: record a **Deposit released** with a reason. It cannot exceed the deposit held.
+3. Reports: open **Fee ledger reconciliation** and download **Fees (CSV)**. "Each line is audited. A hand-edited line would show up here."
 
-### Second run sheet: the expert-visit story (~4 min)
-
-`python -m app.demo load --story committee --stage visit_booked` sets this up: a 300-seat
-extension, routed to the expert visit by rule, claimed by the committee officer, with the visit
-**booked for today** so it can truthfully be recorded as done today. (A visit can't be recorded
-as done before the day it was booked for; if you book a later day, use **Reschedule** first.)
+### G. Tamper-evident audit trail (about 1 min). Asserted by rehearse (the round trip)
 
 | Window | Do | Say |
 |---|---|---|
-| Institution | Open the case. | "Nobody chose the route: the intake of 300 triggered the expert visit rule, marked provisional. The institution is told the date." |
-| Committee officer | **Visit completed**, upload a PDF report, **Recommendation**, then **Advance**. | "Four milestones, each in the audit trail. The recommendation is advice only." |
-| Competent authority | Open the case, read the **EVC recommendation (advisory)**, approve. | "The decision is still a person's: the authority's, not the committee's or the reviewer's." |
-| Institution | **Notifications**: "Your application was approved". | "Told, and the email is in the dev mailbox." |
-| Competent authority | **Approve with conditions…**, prefilled from the committee's "supports with conditions" advice. Edit the text, due date and evidence type. | "The conditions are the authority's words, and the institution sees them. Approval is still a person's decision." |
-| Institution | Open **Conditions of approval** and upload the library list against the condition. | "Evidence is attached to the condition. The approval stands while it is reviewed." |
-| Reviewer | **Accept evidence**. | "The condition is closed and the case stays approved. Nothing was reopened." |
-| Logged out | `/verify`, search *ABC*. | "And the public can see the approval." |
-
-`python -m app.demo rehearse --times 3` runs both stories, asserting each step (the second adds
-about 8 seconds). It resets before each run and leaves the last run's data in place.
-
-### Optional: tamper-evident audit trail (~1 min)
-
-| Window | Do | Say |
-|---|---|---|
-| Reviewer or admin | On a case, press **Verify integrity**: *Intact*. Press **Evidence pack** to download the zip (case, audit chain, findings, document hashes). | "Every event is chained to the one before it. The pack lets an outside auditor re-check the record without trusting us." |
+| Reviewer or administrator | On a case, press **Verify integrity**: *Intact*. Press **Evidence pack** to download the zip. | "Every event is chained to the one before it. The pack lets an outside auditor check the record without trusting us." |
 | Terminal | `docker compose exec backend python -m app.demo tamper`, then **Verify integrity** again: *Broken at event N*. | "Editing one line in the database is caught at that exact event." |
-| Terminal | `docker compose exec backend python -m app.demo tamper --undo`, then verify: *Intact* again. | |
+| Terminal | `docker compose exec backend python -m app.demo tamper --undo`, then verify again: *Intact*. | |
 
-### Optional: maker-checker rule change (~1 min)
+Known limit, if asked: removing the newest events isn't detectable until a head hash is published.
+
+### H. Maker-checker rule change (about 1 min). Not asserted
 
 | Window | Do | Say |
 |---|---|---|
-| Admin (`admin@wasp.dev`) | On **Compliance rules**, press **Propose a change** on FAC-RATIO-001, set max students per faculty to 25, give a reason, submit. Press **Simulate**: the demo case moves fail → pass. | "The change is a proposal. It runs against the same case before anyone approves it." |
-| Admin (`admin@wasp.dev`) | The approve buttons are hidden for the proposer, and the API refuses a direct approval with 403. Press **Withdraw** only if the change is wrong. | "The person who proposed a change cannot approve it." |
-| Second admin (`admin2@wasp.dev`) | Approve with a reason. Version 2 is live; version 1 shows as superseded in the history. | "Cases already checked keep version 1." |
+| Administrator (`admin@wasp.dev`) | **Compliance rules**, **Propose a change** on FAC-RATIO-001, with a reason. Press **Simulate**: the demo case moves. | "A change is a proposal. It runs against the same case before anyone approves it." |
+| Administrator (`admin@wasp.dev`) | Approve is hidden for the proposer, and the API refuses it with 403. | "The person who proposed a change can't approve it." |
+| Administrator (`admin2@wasp.dev`) | Approve with a reason. The new version goes live and the old one shows as superseded. | "Cases already checked keep the version they were pinned to." |
 
-## 4. If something goes wrong
+### I. Land lease risk (about 1 min). Lease cliff asserted by rehearse
 
-| Problem | Recovery (in the backend container) |
+| Window | Do | Say |
+|---|---|---|
+| Reviewer | **Reports**, **Land lease risk**. Find the case on leased land, its last safe admission date, and its "days to the cliff" tag. The warning windows are 365, 180 and 90 days (provisional). | "The campus is leased, so the lease must outlast the course. This is the last date a student can be admitted and still finish inside the lease. The course lengths are a working table, not yet checked against the handbook." |
+
+---
+
+## If something goes wrong
+
+| Problem | Recovery, run in the backend container |
 |---|---|
-| A step misbehaves | `python -m app.demo load --stage <next stage>` and continue from there. Stages: `draft`, `submitted`, `clarification`, `resubmitted`, `approved`, `renewed`. For the committee story: `load --story committee --stage <intake, scrutiny, claimed, visit_booked, milestones, advanced, approved, undertaking, public>`. |
-| Not sure what's down | `python -m app.demo preflight` |
-| Documents stuck "extracting…" | `docker compose restart worker` (tasks are redelivered safely) |
-| Browser shows stale state | Refresh; the API is the source of truth |
-| Laptop or Docker dies | Play the backup recording; screenshots are in the deck |
+| A step misbehaves | `python -m app.demo load --stage <stage>` and continue from there. Main stages: `draft`, `submitted`, `clarification`, `resubmitted`, `approved`, `renewed`. Committee stages: `intake`, `scrutiny`, `claimed`, `visit_booked`, `milestones`, `advanced`, `approved`, `undertaking`, `public`, with `load --story committee --stage <stage>` |
+| Not sure what is down | `python -m app.demo preflight` |
+| Documents stuck "extracting" | `docker compose restart worker`. Tasks are redelivered safely |
+| The browser shows stale state | Refresh. The API is the source of truth |
+| The laptop or Docker dies | Play the backup recording |
 
-`load` prints the application URL; open it in the reviewer and institution windows.
+`load` prints the application URL. Open it in the reviewer and institution windows.
 
-## 5. Q&A prep (answer honestly)
+---
 
-**Is the AI approving applications?** No. Extraction and retrieval are automated; checks are
-deterministic code; anything uncertain is routed to a reviewer; approval requires a human decision
-with a written reason for every open finding.
+## Questions
 
-**What if OCR misreads something?** Values below 80% confidence are flagged, never trusted. But
-confidence isn't a guarantee: in our tests some degradation levels produced a confident misread
-name. That's why cross-document checks exist: the faculty list and the certificate must agree, so
-a misread name surfaces as a mismatch for review.
+**Is the AI approving applications?** No. Extraction and retrieval are automated. Checks are
+deterministic code. Anything uncertain goes to a reviewer. A reviewer recommends, and the competent
+authority decides, with a written reason for any decision that departs from the advice.
 
-**Why are some rules "provisional"?** Their numbers (1:20, 1:2:6, fire NOC validity) are widely
-cited, but we haven't yet verified them against the 2024-27 handbook text. The system shows that
-openly; an officer verifies each rule against the exact clause, then it cites it.
+**What if OCR misreads something?** Values below 80% confidence are flagged, not trusted. But
+confidence is not a guarantee: in our tests some degraded scans gave a confident misread. That is why
+cross-document checks exist. The faculty list and the certificate must agree, so a misread name shows
+up as a mismatch.
 
-**Does it work on real documents?** It's built and measured on a synthetic set that mirrors real
-ones. The pattern-based extractors handle the layouts we wrote them for. Real documents vary, so
-the next step is a pilot set and an LLM fallback for fields the patterns miss. All numbers in
-METRICS.md are measured, not projected.
+**Why are some rules provisional?** Their numbers (the faculty ratio, the cadre ratio, the NOC
+validity) are widely cited, but they have not been checked against the 2024-27 handbook text. The
+system says so. An officer verifies each rule against the exact clause, and then it cites that clause.
 
-**Why LangGraph?** A case can wait days for a reviewer or institution. The graph is checkpointed
-in Postgres, so it survives restarts, resumes in any worker, and knows exactly where it's waiting.
+**Does it work on real documents?** It is built and measured on a synthetic set that imitates real
+ones. The extractors handle the layouts they were written for. Real documents vary, so the next step
+is a pilot set, and then a fallback for fields the patterns miss. The numbers in METRICS.md are
+measured on the synthetic set, not projected.
 
-**How does it scale?** Heavy work runs in background workers by queue, so more documents means
-more workers, not a slower portal. Incremental re-validation re-checks only what changed. We
-haven't load-tested at national scale; the architecture separates the parts that need to scale.
+**Why LangGraph?** A case can wait days for a person. The workflow is checkpointed in Postgres. It
+survives restarts, resumes in any worker, and knows where it is waiting.
 
-**Where does data go?** Nowhere: everything runs on-premises, including OCR and the embedding
-model. This demo runs with the internet blocked.
+**How does it scale?** Heavy work runs in background workers by queue, so more documents means more
+workers. Re-validation after a resubmission reruns only what changed. We have not load-tested at
+national scale.
 
-**What did you not build?** Email/SMS delivery of alerts, appeal notifications for the hearing date, integration
-with the AICTE portal, and evaluation on real documents.
+**Where does data go?** Nowhere outside the machine. OCR and the embedding model run locally, and the
+demo runs with the internet blocked.
 
-**Can the audit trail be trusted?** It is a hash chain per case: editing or deleting an event inside a
-chain is caught at that event. Removing the newest events can't be detected without an external
-anchor (for example, publishing the head hash), which we have not added.
+**What did you not build?** SMS and push notifications, notices of the appeal hearing date, a live
+connection to the AICTE portal or to any real government service, and evaluation on real documents.
+Email goes to the dev mailbox unless an SMTP server is configured, and SMTP is untested against a real
+provider.
+
+**Can the audit trail be trusted?** Each case's events form a hash chain, so editing or deleting an
+event inside it is detected at that event. Removing the newest events can't be detected unless the
+head hash is published somewhere outside the system. We have not added that.

@@ -1,5 +1,7 @@
 # WASP build plan
 
+> Historical: the original build plan, superseded by [README.md](../README.md) and [ARCHITECTURE.md](ARCHITECTURE.md). Kept as written.
+
 > Before building past M1: confirm the **official SIH26262 problem description** on the SIH portal
 > and map its expected deliverables against this plan.
 

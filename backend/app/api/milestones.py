@@ -3,7 +3,7 @@
 The set of milestones per stage comes from app/stages.yaml (see app/milestones.py), so this module
 knows only the kinds of input (schedule, occurred, report, recommendation), not particular stages.
 A recommendation is advisory: recording one never changes the application's status; a person
-still advances the stage, and a reviewer still decides.
+still advances the stage, and the competent authority still decides.
 """
 
 import hashlib

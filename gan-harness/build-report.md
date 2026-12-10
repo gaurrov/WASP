@@ -1,5 +1,7 @@
 # GAN harness build report
 
+> Historical: a snapshot from the build run. Current behaviour is in [README.md](../README.md) and [docs/ARCHITECTURE.md](../docs/ARCHITECTURE.md).
+
 **Brief:** make WASP (SIH26262, team TECH FNATIC) deliver the idea in the team's SIH 2026 deck:
 route each case by type, give each role a work queue, track EVC milestones, monitor deadlines and
 document validity, notify the responsible party with retries and de-duplication, keep an audit
