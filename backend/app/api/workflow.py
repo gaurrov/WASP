@@ -9,11 +9,12 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app import approval_order
+from app import approval_order, fees
 from app.agents import draft_clarification_notice, summarize_case_findings
 from app.api.applications import InstitutionUser, load_application, require_case_actor
 from app.audit import record_event
 from app.auth import CurrentUser, require_roles
+from app.config import get_settings
 from app.db import get_db
 from app.integrations import call, esign
 from app.milestones import ensure_stage_milestones, missing_milestones
@@ -443,6 +444,18 @@ def decide(application_id: uuid.UUID, body: DecisionIn, user: Authority, db: DB)
             raise HTTPException(
                 status_code=409,
                 detail=f"{confirmed} confirmed deficiency(ies): request clarification or reject",
+            )
+        # Off by default: placeholder fee amounts must not decide a statutory outcome.
+        if (
+            get_settings().fee_gates_approval
+            and fees.summary(fees.entries_for(db, application.id), application, datetime.now(UTC))[
+                "status"
+            ]
+            == "due"
+        ):
+            raise HTTPException(
+                status_code=409,
+                detail="Fees are outstanding on this case; record the payment first",
             )
     send_event(
         application.id,

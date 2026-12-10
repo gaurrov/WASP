@@ -64,6 +64,7 @@ def reset() -> None:
             "DELETE FROM workflow_events WHERE application_id IS NOT NULL",
             "DELETE FROM evc_panel_members",
             "DELETE FROM evc_panels",
+            "TRUNCATE fee_entries",  # append-only: a DELETE is refused by trigger
             "DELETE FROM applications",
             "TRUNCATE checkpoints, checkpoint_blobs, checkpoint_writes",
         ]:

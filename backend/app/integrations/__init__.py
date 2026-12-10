@@ -22,8 +22,14 @@ from app.models import WorkflowEvent
 
 log = logging.getLogger(__name__)
 
-ADAPTERS = ("nsws", "digilocker", "esign", "sandes")
-LABELS = {"nsws": "NSWS", "digilocker": "DigiLocker", "esign": "eSign", "sandes": "Sandes"}
+ADAPTERS = ("nsws", "digilocker", "esign", "sandes", "payments")
+LABELS = {
+    "nsws": "NSWS",
+    "digilocker": "DigiLocker",
+    "esign": "eSign",
+    "sandes": "Sandes",
+    "payments": "Payments",
+}
 NOTICE = "Mock integrations - no real government access"
 
 

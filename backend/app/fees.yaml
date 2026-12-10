@@ -1,0 +1,85 @@
+# Fee and security-deposit schedule. Read by app/fees.py.
+#
+# ILLUSTRATIVE AMOUNTS, NOT AICTE'S FEE SCHEDULE. Every amount is a placeholder for the demo. The
+# APH 2024-27 fee and deposit norms are not loaded, and every entry says so in its norm_note.
+#
+# Fields
+#   code, version  identity. Published versions are immutable: to change an amount add
+#                  `version: 2` and leave version 1 in place. Latest active version of a code wins.
+#   status         active | draft (draft entries are listed but never used for a new case)
+#   application_type  one entry per type; the fee and deposit are priced per type only
+#   fee_paise      integer paise, non-negative (1 rupee = 100 paise). 0 means no fee is raised.
+#   deposit_paise  integer paise, non-negative. 0 means no deposit is held.
+#   norm_note      why these amounts are unverified
+
+- code: FEE-EXTENSION_OF_APPROVAL
+  version: 1
+  status: active
+  application_type: extension_of_approval
+  fee_paise: 1000000
+  deposit_paise: 500000
+  norm_note: >
+    Illustrative amounts, not AICTE's fee schedule. Not verified against APH 2024-27.
+
+- code: FEE-INCREASE_IN_INTAKE
+  version: 1
+  status: active
+  application_type: increase_in_intake
+  fee_paise: 2500000
+  deposit_paise: 500000
+  norm_note: >
+    Illustrative amounts, not AICTE's fee schedule. Not verified against APH 2024-27.
+
+- code: FEE-NEW_PROGRAMME
+  version: 1
+  status: active
+  application_type: new_programme
+  fee_paise: 5000000
+  deposit_paise: 1000000
+  norm_note: >
+    Illustrative amounts, not AICTE's fee schedule. Not verified against APH 2024-27.
+
+- code: FEE-NEW_INSTITUTION
+  version: 1
+  status: active
+  application_type: new_institution
+  fee_paise: 10000000
+  deposit_paise: 2500000
+  norm_note: >
+    Illustrative amounts, not AICTE's fee schedule. Not verified against APH 2024-27.
+
+- code: FEE-CHANGE_OF_SITE
+  version: 1
+  status: active
+  application_type: change_of_site
+  fee_paise: 3000000
+  deposit_paise: 500000
+  norm_note: >
+    Illustrative amounts, not AICTE's fee schedule. Not verified against APH 2024-27.
+
+- code: FEE-MERGER_OF_INSTITUTIONS
+  version: 1
+  status: active
+  application_type: merger_of_institutions
+  fee_paise: 2000000
+  deposit_paise: 500000
+  norm_note: >
+    Illustrative amounts, not AICTE's fee schedule. Not verified against APH 2024-27.
+
+- code: FEE-CONVERSION_TO_COED
+  version: 1
+  status: active
+  application_type: conversion_to_coed
+  fee_paise: 1500000
+  deposit_paise: 0
+  norm_note: >
+    Illustrative amounts, not AICTE's fee schedule. Not verified against APH 2024-27.
+
+- code: FEE-REDUCTION_IN_INTAKE
+  version: 1
+  status: active
+  application_type: reduction_in_intake
+  fee_paise: 250000
+  deposit_paise: 0
+  norm_note: >
+    Illustrative amounts, not AICTE's fee schedule. Not verified against APH 2024-27.

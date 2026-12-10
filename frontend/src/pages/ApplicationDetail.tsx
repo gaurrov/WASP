@@ -25,6 +25,7 @@ import Layout from "../components/Layout";
 import { CaseHolderControls } from "../components/CaseHolder";
 import MilestonePanel, { VisitNotice } from "../components/MilestonePanel";
 import NextActionCard from "../components/NextAction";
+import FeesPanel from "../components/FeesPanel";
 import UndertakingsPanel from "../components/UndertakingsPanel";
 import ValidityPanel from "../components/ValidityPanel";
 import { RouteSummary } from "../components/RoutePanel";
@@ -370,6 +371,8 @@ export default function ApplicationDetail() {
           {(!isInstitution ? app.status !== "draft" : true) && <ValidityPanel applicationId={app.id} />}
 
           {app.status === "approved" && <UndertakingsPanel app={app} />}
+
+          {app.status !== "draft" && <FeesPanel app={app} />}
 
           {workflow?.started && (
             <Timeline

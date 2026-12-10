@@ -133,6 +133,14 @@ Mock only. Every output and label says so.
 | Competent authority | After approval, open **Approval order (PDF)**, then **eSign (mock)**. | "The signature is labelled mock and does not change the status." |
 | Admin | **Notifications > Integrations** shows each adapter's mode and last call. Set `WASP_SANDES_MODE=sandbox`, restart the backend and worker, and approve a case. Sandes fails and the email still arrives. | "Each channel fails on its own; the case is never blocked." |
 
+### Optional: fees and deposits, illustrative (~2 min)
+
+Every amount is an illustrative placeholder, not AICTE's fee schedule. Say so each time.
+
+1. Institution: open the approved case, then press **Pay (mock)** in the fees panel. "The server computes the amount. Nothing moves."
+2. Admin: record a **Deposit released** on the same case with a reason. It cannot exceed the deposit held.
+3. Reports: open **Fee ledger reconciliation** and download **Fees (CSV)**. "Each line is audited, and a hand-edited line would appear here."
+
 ### Second run sheet: the expert-visit story (~4 min)
 
 `python -m app.demo load --story committee --stage visit_booked` sets this up: a 300-seat

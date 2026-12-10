@@ -1,6 +1,7 @@
 from app.models.application import Application, Document, ExtractedFact
 from app.models.base import Base
 from app.models.compliance import Alert, Finding, ReviewDecision, WorkflowEvent
+from app.models.fees import FeeEntry
 from app.models.identity import Institution, User
 from app.models.milestone import CaseMilestone
 from app.models.notification import Notification, NotificationDelivery
@@ -19,6 +20,7 @@ __all__ = [
     "EvcPanelMember",
     "Expert",
     "ExtractedFact",
+    "FeeEntry",
     "Finding",
     "Institution",
     "Notification",

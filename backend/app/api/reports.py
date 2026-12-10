@@ -24,6 +24,7 @@ from app import reports
 from app.api.alerts import visible as visible_alerts
 from app.api.applications import build_detail, load_application
 from app.api.documents import fetch_bytes
+from app.api.fees import DISCLAIMER
 from app.audit import record_event, verify_chain
 from app.auth import require_roles
 from app.checklists import APPLICATION_TYPES
@@ -478,3 +479,19 @@ def lease_risk_csv(user: Staff, db: DB, filters: FilterParams) -> StreamingRespo
 def undertakings_csv(user: CaseReviewer, db: DB, filters: FilterParams) -> StreamingResponse:
     rows = reports.undertaking_rows(db, user, filters)
     return download(db, user, "undertakings", reports.UNDERTAKING_COLUMNS, rows, filters.recorded())
+
+
+@router.get("/fees")
+def fee_status(
+    user: Staff, db: DB, filters: FilterParams, mismatches: bool = False
+) -> dict[str, Any]:
+    rows = reports.fee_status(db, user, filters)
+    if mismatches:
+        rows = [r for r in rows if r["flags"]["audit_mismatch"]]
+    return {"disclaimer": DISCLAIMER, "cases": rows}
+
+
+@router.get("/fees.csv")
+def fees_csv(user: Staff, db: DB, filters: FilterParams) -> StreamingResponse:
+    rows = reports.fee_rows(db, user, filters)
+    return download(db, user, "fees", reports.FEE_COLUMNS, rows, filters.recorded())
