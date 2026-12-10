@@ -4,6 +4,7 @@ The environment is rewritten before any `app` import, because settings are cache
 """
 
 import os
+import uuid
 
 _base_url = os.environ.get(
     "WASP_DATABASE_URL", "postgresql+psycopg://wasp:wasp@localhost:15432/wasp"
@@ -27,7 +28,7 @@ from sqlalchemy import create_engine, text  # noqa: E402
 from app.auth import create_access_token, hash_password  # noqa: E402
 from app.db import SessionLocal, engine  # noqa: E402
 from app.main import app  # noqa: E402
-from app.models import Base, Institution, User  # noqa: E402
+from app.models import Base, Expert, Institution, User  # noqa: E402
 from app.models.enums import UserRole  # noqa: E402
 from app.notifications.channels import MemoryOutageFlag, set_outage_flag  # noqa: E402
 from app.ratelimit import MemoryStore, set_store  # noqa: E402
@@ -164,13 +165,42 @@ def milestone_payload(kind: str, recommendation: str = "supports") -> dict:
     }[kind]
 
 
+def seed_experts(n: int = 3, state: str = "Tamil Nadu") -> list[str]:
+    """Fresh experts with a computer-science discipline, so each panel starts from zero load."""
+    ids = []
+    with SessionLocal() as db:
+        for _ in range(n):
+            tag = uuid.uuid4().hex[:10]
+            expert = Expert(
+                name=f"Expert {tag}",
+                email=f"{tag}@experts.example",
+                home_state=state,
+                disciplines=["cse"],
+                coi_institution_ids=[],
+                coi_names=[],
+                blocked=[],
+                is_active=True,
+            )
+            db.add(expert)
+            db.flush()
+            ids.append(str(expert.id))
+        db.commit()
+    return ids
+
+
 def record_milestone(client, user: User, app_id, kind: str, **kwargs):
-    """POST one milestone; `report_uploaded` sends a PDF, the rest send JSON."""
+    """POST one milestone; `report_uploaded` sends a PDF, the rest send JSON. A visit is booked
+    only through a confirmed panel, so `visit_scheduled` confirms one with fresh experts."""
     path = f"/api/applications/{app_id}/milestones/{kind}"
     if kind == "report_uploaded":
         files = {"file": ("report.pdf", kwargs.get("pdf") or report_pdf(), "application/pdf")}
         return client.post(path, files=files, headers=auth_headers(user))
     body = kwargs.get("body") or milestone_payload(kind, kwargs.get("recommendation", "supports"))
+    if kind == "visit_scheduled":
+        panel = {"visit_date": body["visit_date"], "expert_ids": seed_experts()}
+        return client.post(
+            f"/api/applications/{app_id}/panel/confirm", json=panel, headers=auth_headers(user)
+        )
     return client.post(path, json=body, headers=auth_headers(user))
 
 

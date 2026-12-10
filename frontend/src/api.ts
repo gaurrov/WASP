@@ -18,6 +18,8 @@ export class ApiError extends Error {
   constructor(
     public status: number,
     message: string,
+    /** The raw FastAPI detail, for structured errors such as panel violations. */
+    public detail?: unknown,
   ) {
     super(message);
   }
@@ -37,7 +39,7 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
   const res = await fetch(`/api${path}`, { ...init, headers });
   if (!res.ok) {
     const body = await res.json().catch(() => ({}));
-    throw new ApiError(res.status, errorMessage(body.detail) ?? res.statusText);
+    throw new ApiError(res.status, errorMessage(body.detail) ?? res.statusText, body.detail);
   }
   if (res.status === 204) return undefined as T;
   return res.json() as Promise<T>;

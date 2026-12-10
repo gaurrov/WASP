@@ -61,6 +61,8 @@ def reset() -> None:
             "DELETE FROM extracted_facts",
             "DELETE FROM documents",
             "DELETE FROM workflow_events WHERE application_id IS NOT NULL",
+            "DELETE FROM evc_panel_members",
+            "DELETE FROM evc_panels",
             "DELETE FROM applications",
             "TRUNCATE checkpoints, checkpoint_blobs, checkpoint_writes",
         ]:

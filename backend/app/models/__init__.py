@@ -4,6 +4,7 @@ from app.models.compliance import Alert, Finding, ReviewDecision, WorkflowEvent
 from app.models.identity import Institution, User
 from app.models.milestone import CaseMilestone
 from app.models.notification import Notification, NotificationDelivery
+from app.models.panel import EvcPanel, EvcPanelMember, Expert
 from app.models.regulatory import ComplianceRule, RegulatoryChunk, RegulatorySource
 
 __all__ = [
@@ -13,6 +14,9 @@ __all__ = [
     "CaseMilestone",
     "ComplianceRule",
     "Document",
+    "EvcPanel",
+    "EvcPanelMember",
+    "Expert",
     "ExtractedFact",
     "Finding",
     "Institution",

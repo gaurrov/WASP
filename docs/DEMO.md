@@ -91,6 +91,7 @@ Seed a case at the EVC stage: create an *Increase in intake* application (it rou
 
 | Window | Do | Say |
 |---|---|---|
+| Committee officer | **Suggest panel**, read each member's reasons and who was left out, then **Confirm panel and book visit**. | "Hard rules are never relaxed; the provisional numbers are config; a person confirms." |
 | Committee officer | Open the case, **Claim**. Try **Advance** (disabled, with the reason). Record **Visit scheduled**, **Visit completed**, upload a PDF report, then the **Recommendation**. | "The stage can't be passed with nothing recorded. Milestones go in order, and each one is in the audit trail with who recorded it." |
 | Institution | Open the case. | "The institution sees the visit date and the size of the panel. Not the report, not the recommendation." |
 | Reviewer | Open the case: **EVC recommendation (advisory)**. Advance, then decide. | "The recommendation is advice. Even 'does not support' decides nothing; a reviewer still approves or rejects." |

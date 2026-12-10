@@ -41,6 +41,7 @@ STAGES = [
 ]
 YEAR = "2027-28"  # a different year from the main story, so the public page shows a new approval
 INTAKE = 300  # the placeholder threshold in routing.yaml (ROUTE-EXT-002)
+AWAY_EXPERT = "expert03@experts.example"  # seeded; blocked for today in the visit step
 
 
 def visit_report() -> bytes:
@@ -162,14 +163,51 @@ class CommitteeStory:
         )
 
     def visit_booked(self) -> None:
-        today = datetime.now(UTC).date().isoformat()
-        self.milestone(
-            self.committee,
-            "visit_scheduled",
-            {"visit_date": today, "panel": ["Dr. A. Rao", "Prof. B. Iyer"], "notes": "Demo visit."},
+        today_date = datetime.now(UTC).date()
+        today = today_date.isoformat()
+        # The admin sets one fixed seeded expert away for today, so the blocked-date rule shows.
+        away = self.admin.get("/experts", q=AWAY_EXPERT)[0]
+        res = self.admin.http.patch(
+            f"/experts/{away['id']}",
+            json={
+                "blocked": [
+                    {
+                        "from": (today_date - timedelta(days=1)).isoformat(),
+                        "to": (today_date + timedelta(days=1)).isoformat(),
+                        "reason": "Demo: away",
+                    }
+                ]
+            },
+        )
+        self.check("the away expert is set", res.status_code == 200, res.text)
+        plan = f"/applications/{self.app_id}/panel/suggest"
+        first = self.committee.post(plan, {"visit_date": today})
+        self.check(
+            "suggestion is deterministic", first == self.committee.post(plan, {"visit_date": today})
+        )
+        suggestion = first["suggestion"]
+        self.check("a panel is suggested", suggestion is not None, str(first["infeasible"]))
+        elim = suggestion["eliminated"]
+        self.check("same-institution rule fired", elim.get("same_institution", 0) >= 1, str(elim))
+        self.check("declared COI rule fired", elim.get("declared_coi", 0) >= 1, str(elim))
+        self.check("blocked-date rule fired", elim.get("unavailable", 0) >= 1, str(elim))
+        self.check("every member has reasons", all(m["reasons"] for m in suggestion["members"]))
+        self.committee.post(
+            f"/applications/{self.app_id}/panel/confirm",
+            {
+                "visit_date": today,
+                "expert_ids": [m["id"] for m in suggestion["members"]],
+                "notes": "Demo visit.",
+            },
+            expect=201,
         )
         action = self.inst.get(f"/applications/{self.app_id}/next-action")
         self.check("institution is told to get ready", "visit" in action["action"].lower())
+        mailbox = self.admin.get("/notifications/outbox")["mailbox"]
+        self.check(
+            "experts were emailed without a login",
+            any(d["recipient"].endswith("@experts.example") for d in mailbox),
+        )
 
     def milestones(self) -> None:
         today = datetime.now(UTC).date().isoformat()

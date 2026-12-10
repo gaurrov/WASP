@@ -136,9 +136,11 @@ def mark_read(notification_id: uuid.UUID, user: CurrentUser, db: DB) -> Notifica
 # --- Admin: the outbox --------------------------------------------------------------------
 
 
-def _delivery_out(row: tuple[NotificationDelivery, Notification, User]) -> DeliveryOut:
+def _delivery_out(row: tuple[NotificationDelivery, Notification, User | None]) -> DeliveryOut:
     delivery, notification, recipient = row
     rendered: dict[str, Any] = delivery.rendered
+    # An expert has no login, so the address was stored with the delivery.
+    to = recipient.email if recipient is not None else rendered.get("to", "")
     return DeliveryOut(
         id=delivery.id,
         channel=delivery.channel,
@@ -150,7 +152,7 @@ def _delivery_out(row: tuple[NotificationDelivery, Notification, User]) -> Deliv
         created_at=delivery.created_at,
         notification_title=notification.title,
         notification_kind=notification.kind,
-        recipient=recipient.email,
+        recipient=to,
         subject=rendered.get("subject", notification.title),
         body=rendered.get("body", notification.body),
     )
@@ -160,7 +162,7 @@ def _deliveries(db: Session, *conditions, limit: int):
     return db.execute(
         select(NotificationDelivery, Notification, User)
         .join(Notification, Notification.id == NotificationDelivery.notification_id)
-        .join(User, User.id == Notification.recipient_user_id)
+        .outerjoin(User, User.id == Notification.recipient_user_id)
         .where(*conditions)
         .order_by(NotificationDelivery.created_at.desc())
         .limit(limit)

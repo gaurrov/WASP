@@ -80,7 +80,7 @@ def test_at_the_expert_visit_the_institution_is_not_told_a_reviewer_is_checking(
     )
     booked = action(client, world["inst"], app_id)
     assert booked["kind"] == "act" and booked["action"].startswith("Get ready for the visit on ")
-    assert "panel of 2" in booked["detail"] and booked["due_at"]
+    assert "panel of 3" in booked["detail"] and booked["due_at"]
     assert "A. Rao" not in str(booked)  # panel names stay internal
 
 

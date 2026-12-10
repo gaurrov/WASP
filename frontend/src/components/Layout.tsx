@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { Bell, BellRing, BookOpen, FileBarChart, FolderOpen, LayoutGrid, LogOut, Scale } from "lucide-react";
+import { Bell, BellRing, BookOpen, FileBarChart, FolderOpen, LayoutGrid, LogOut, Scale, Users } from "lucide-react";
 import type { ReactNode } from "react";
 import { Link, NavLink } from "react-router";
 import { fetchAlertSummary } from "../applications";
@@ -72,6 +72,7 @@ export default function Layout({ children }: { children: ReactNode }) {
       ? [
           { to: "/rules", label: "Rules", icon: Scale },
           { to: "/handbook", label: "Handbook", icon: BookOpen },
+          ...(user.role === "admin" ? [{ to: "/experts", label: "Experts", icon: Users }] : []),
         ]
       : []),
   ];

@@ -20,7 +20,8 @@ class Notification(IdMixin, Base):
 
     __tablename__ = "notifications"
 
-    recipient_user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), index=True)
+    # Null for an expert: experts get email only, no login (see notify_email).
+    recipient_user_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"), index=True)
     institution_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("institutions.id"))
     application_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("applications.id"), index=True

@@ -171,6 +171,56 @@ def notify(
     return created
 
 
+def notify_email(
+    db: Session,
+    kind: str,
+    to: str,
+    *,
+    title: str,
+    body: str,
+    dedupe_key: str,
+    application: Application,
+    link: str | None = None,
+) -> Notification | None:
+    """Email someone with no login (an expert): a notification with no recipient, and an outbox row
+    per enabled channel. Returns None for a repeat."""
+    stmt = (
+        pg_insert(Notification)
+        .values(
+            id=uuid.uuid4(),
+            recipient_user_id=None,
+            institution_id=application.institution_id,
+            application_id=application.id,
+            kind=kind,
+            title=title[:255],
+            body=body,
+            link=link,
+            dedupe_key=dedupe_key[:255],
+        )
+        .on_conflict_do_nothing(index_elements=["dedupe_key"])
+        .returning(Notification.id)
+    )
+    new_id = db.scalar(stmt)
+    if new_id is None:
+        return None
+    channels = enabled_channels()
+    subject, text = render_email(title, body, link)
+    for channel in channels:
+        db.add(
+            NotificationDelivery(
+                notification_id=new_id,
+                channel=channel.name,
+                status=DeliveryStatus.PENDING,
+                next_attempt_at=datetime.now(UTC),
+                rendered={"to": to, "subject": subject, "body": text},
+            )
+        )
+    record_event(db, "notification_created", application_id=application.id, kind=kind, title=title)
+    if channels:
+        db.info[QUEUED_FLAG] = True
+    return db.get(Notification, new_id)
+
+
 # --- Delivery trigger ---------------------------------------------------------------------
 
 

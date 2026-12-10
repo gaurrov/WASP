@@ -2,6 +2,7 @@
 
 import json
 import re
+import uuid
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -95,7 +96,7 @@ def test_sac_shc_stage_gets_its_own_template_without_code_changes(client, world)
     ok = record_milestone(client, world["reviewer"], app_id, "hearing_scheduled")
     assert ok.status_code == 201
     wrong = record_milestone(client, world["reviewer"], app_id, "visit_scheduled")
-    assert wrong.status_code == 404  # an EVC milestone doesn't exist at this stage
+    assert wrong.status_code == 409  # a panel is confirmed only in the EVC review stage
 
 
 def test_templates_are_validated_and_the_latest_active_version_wins():
@@ -152,12 +153,22 @@ def test_inputs_are_validated(client, world, monkeypatch):
     def post_json(kind, body):
         return record_milestone(client, reviewer, app_id, kind, body=body)
 
-    assert post_json("visit_scheduled", {"visit_date": day, "panel": []}).status_code == 422
-    assert post_json("visit_scheduled", {"visit_date": day}).status_code == 422
-    assert post_json("visit_scheduled", {"visit_date": "soon", "panel": ["A"]}).status_code == 422
-    assert post_json("visit_scheduled", {"visit_date": day, "panel": [" "]}).status_code == 422
-    assert post_json("visit_scheduled", {"panel": ["A"]}).status_code == 422
-    assert post_json("visit_scheduled", {"visit_date": day, "panel": ["A. Rao"]}).status_code == 201
+    # A visit is booked only through a panel: the milestone route refuses it, the panel validates.
+    direct = client.post(
+        f"/api/applications/{app_id}/milestones/visit_scheduled",
+        json={"visit_date": day, "panel": ["A. Rao"]},
+        headers=auth_headers(reviewer),
+    )
+    assert direct.status_code == 409
+    confirm_url = f"/api/applications/{app_id}/panel/confirm"
+    for body in (
+        {"visit_date": day, "expert_ids": []},
+        {"expert_ids": [str(uuid.uuid4())]},
+        {"visit_date": "soon", "expert_ids": [str(uuid.uuid4())]},
+    ):
+        res = client.post(confirm_url, json=body, headers=auth_headers(reviewer))
+        assert res.status_code == 422
+    assert post_json("visit_scheduled", {"visit_date": day}).status_code == 201
 
     future = (TODAY + timedelta(days=1)).date().isoformat()
     assert post_json("visit_completed", {"visited_on": future}).status_code == 422
@@ -341,7 +352,7 @@ def test_institutions_learn_the_visit_date_and_nothing_the_committee_wrote(clien
 
     seen = view(client, inst, app_id)
     by_kind = {m["kind"]: m for m in seen["items"]}
-    assert by_kind["visit_scheduled"]["data"]["panel_size"] == 2
+    assert by_kind["visit_scheduled"]["data"]["panel_size"] == 3
     assert by_kind["visit_scheduled"]["data"]["date"]
     assert by_kind["recommendation"]["status"] == "done"  # done or pending is all they get
     assert by_kind["recommendation"]["data"] == {} and by_kind["report_uploaded"]["data"] == {}
@@ -416,7 +427,7 @@ def test_the_report_is_not_evidence_and_does_not_re_run_the_checks(client, world
 def test_who_can_record_milestones(client, world):
     app_id = case_at(client, world)
     payload = milestone_payload("visit_scheduled")
-    assert record_milestone(client, world["inst"], app_id, "visit_scheduled").status_code == 403
+    assert record_milestone(client, world["inst"], app_id, "visit_scheduled").status_code == 404
     assert (
         client.post(
             f"/api/applications/{app_id}/milestones/visit_scheduled", json=payload
@@ -438,7 +449,7 @@ def test_isolation_and_out_of_stage_access(client, world, make_user):
     app_id = case_at(client, world)
     other_inst = make_user(UserRole.INSTITUTION)
     assert hit(client, other_inst, f"applications/{app_id}/milestones").status_code == 404
-    assert record_milestone(client, other_inst, app_id, "visit_scheduled").status_code == 403
+    assert record_milestone(client, other_inst, app_id, "visit_scheduled").status_code == 404
     # A scrutiny case is invisible to the committee officer: 404, not a way in.
     scrutiny = create(client, world["inst"], application_type="increase_in_intake")
     submit(client, world["inst"], scrutiny)
@@ -562,7 +573,7 @@ def test_an_upcoming_visit_tells_the_institution_until_it_happens(client, world)
     scan(client, admin)
     (alert,) = alerts_of(client, inst, "evc_visit_upcoming")
     assert alert["severity"] == "low" and alert["audience"] == "institution"
-    assert alert["details"]["panel_size"] == 2 and alert["status"] == "active"
+    assert alert["details"]["panel_size"] == 3 and alert["status"] == "active"
     assert "Rao" not in json.dumps(alert) and "Iyer" not in json.dumps(alert)
     assert (
         alerts_of(client, world["committee"], "evc_visit_upcoming") == []

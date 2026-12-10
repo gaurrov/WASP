@@ -318,8 +318,13 @@ async def read_payload(request: Request) -> dict[str, Any]:
     return body
 
 
-def _recorded(
-    db: Session, application: Application, user: User, kind: str, payload: dict[str, Any]
+def record_step(
+    db: Session,
+    application: Application,
+    user: User,
+    kind: str,
+    payload: dict[str, Any],
+    via_panel: bool = False,
 ) -> CaseMilestone:
     # Serialise with other recordings, advances and claims on this case.
     db.execute(select(Application.id).where(Application.id == application.id).with_for_update())
@@ -363,6 +368,9 @@ def _recorded(
     replacing = row.status == MilestoneStatus.DONE
     match definition.input:
         case "schedule":
+            # A visit is booked only through a confirmed panel, so the hard rules can't be skipped.
+            if kind == "visit_scheduled" and not via_panel:
+                raise HTTPException(status_code=409, detail="Book the visit by confirming a panel")
             data = parse_schedule(definition, payload)
         case "occurred":
             data = parse_occurred(definition, payload, _booked(rows, template, row))
@@ -451,7 +459,7 @@ async def record_milestone(
     def work() -> MilestonesOut:
         application = load_application(db, application_id, user)
         try:
-            _recorded(db, application, user, kind, payload)
+            record_step(db, application, user, kind, payload)
             db.commit()
             request_scan(application.id)  # a booked visit alerts the institution right away
         except HTTPException:
