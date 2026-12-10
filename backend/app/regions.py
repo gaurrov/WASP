@@ -35,6 +35,7 @@ class RegionSet:
     status: str
     note: str
     regions: tuple[Region, ...]
+    labels: dict[str, str]  # normalised state -> its spelling in the YAML
 
 
 def normalise_state(state: str | None) -> str:
@@ -45,11 +46,13 @@ def parse_regions(doc: dict) -> RegionSet:
     if not str(doc.get("note") or "").strip():
         raise ValueError("aicte_regions.yaml needs a note saying how far the mapping is verified")
     seen: dict[str, str] = {}
+    labels: dict[str, str] = {}
     regions = []
     for spec in doc["regions"]:
         if spec["code"] == UNMAPPED:
             raise ValueError(f"'{UNMAPPED}' is reserved for states no region covers")
         states = frozenset(normalise_state(s) for s in spec["states"])
+        labels |= {normalise_state(s): s.strip() for s in spec["states"]}
         for state in states:
             if state in seen:
                 raise ValueError(
@@ -57,12 +60,19 @@ def parse_regions(doc: dict) -> RegionSet:
                 )
             seen[state] = spec["code"]
         regions.append(Region(spec["code"], spec["name"], spec.get("office"), states))
-    return RegionSet(doc["version"], doc["status"], doc["note"].strip(), tuple(regions))
+    return RegionSet(doc["version"], doc["status"], doc["note"].strip(), tuple(regions), labels)
 
 
 @lru_cache
 def load_regions() -> RegionSet:
     return parse_regions(yaml.safe_load(REGIONS_FILE.read_text()))
+
+
+def state_label(state: str | None) -> str:
+    """The mapping's spelling of a known state, so variants share one label whatever row comes
+    first; unknown states keep their own trimmed text."""
+    raw = (state or "").strip()
+    return load_regions().labels.get(normalise_state(raw), raw) or "Unspecified"
 
 
 def region_of(state: str | None) -> str:

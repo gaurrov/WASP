@@ -45,6 +45,7 @@ from app.regions import (
     load_regions,
     normalise_state,
     region_of,
+    state_label,
 )
 from app.routing import derive_route
 from app.storage import get_s3
@@ -602,7 +603,7 @@ def get_applications_analytics(
         st = by_state.setdefault(
             key,
             {
-                "state": (state or "").strip() or "Unspecified",
+                "state": state_label(state),
                 "total": 0,
                 "pending": 0,
                 "approved": 0,
