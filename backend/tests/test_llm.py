@@ -29,7 +29,7 @@ def gemini_ok(text: str) -> Reply:
     )
 
 
-def xai_ok(text: str) -> Reply:
+def groq_ok(text: str) -> Reply:
     return Reply(
         {
             "choices": [{"message": {"content": text}}],
@@ -63,7 +63,7 @@ def calls(monkeypatch):
 @pytest.fixture
 def keys(monkeypatch):
     monkeypatch.setattr(get_settings(), "gemini_api_key", "g-key")
-    monkeypatch.setattr(get_settings(), "xai_api_key", "x-key")
+    monkeypatch.setattr(get_settings(), "groq_api_key", "q-key")
 
 
 def items(n: int) -> str:
@@ -81,18 +81,18 @@ def test_only_big_briefs_and_long_prompts_are_heavy():
 
 
 def test_model_lists_skip_bad_entries_and_providers_without_keys(monkeypatch):
-    assert llm.parse_models("gemini:a, xai:b,openai:c,gemini:,junk") == [
+    assert llm.parse_models("gemini:a, groq:b,openai:c,gemini:,junk") == [
         llm.Choice("gemini", "a"),
-        llm.Choice("xai", "b"),
+        llm.Choice("groq", "b"),
     ]
     monkeypatch.setattr(get_settings(), "gemini_api_key", "")
-    monkeypatch.setattr(get_settings(), "xai_api_key", "x-key")
-    assert [c.provider for c in llm.candidates("light")] == ["xai"]
+    monkeypatch.setattr(get_settings(), "groq_api_key", "q-key")
+    assert [c.provider for c in llm.candidates("light")] == ["groq"]
 
 
 def test_no_keys_means_no_network_and_the_fallback(calls, monkeypatch):
     monkeypatch.setattr(get_settings(), "gemini_api_key", "")
-    monkeypatch.setattr(get_settings(), "xai_api_key", "")
+    monkeypatch.setattr(get_settings(), "groq_api_key", "")
     assert llm.generate_text("sys", items(2), fallback="FALLBACK") == "FALLBACK"
     assert calls == []
 
@@ -110,16 +110,16 @@ def test_a_light_task_uses_the_cheap_model_first(calls, keys):
 def test_a_heavy_task_uses_the_larger_model(calls, keys):
     calls.replies = [gemini_ok("deep brief")]
     assert llm.generate_text("sys", items(8), "FALLBACK", task="reviewer_brief") == "deep brief"
-    assert "gemini-2.5-pro" in calls[0]["url"]
+    assert "gemini-3-flash-preview" in calls[0]["url"]
     assert calls[0]["json"]["generationConfig"]["maxOutputTokens"] == 1500
 
 
-def test_a_failing_or_empty_provider_falls_through_to_grok(calls, keys):
-    calls.replies = [Reply({}, status=503), xai_ok("from grok")]
-    assert llm.generate_text("sys", items(2), "FALLBACK") == "from grok"
-    assert calls[1]["url"] == llm.XAI_URL
-    assert calls[1]["json"]["model"] == "grok-3-mini"
-    assert calls[1]["headers"] == {"Authorization": "Bearer x-key"}
+def test_a_failing_or_empty_provider_falls_through_to_groq(calls, keys):
+    calls.replies = [Reply({}, status=503), groq_ok("from groq")]
+    assert llm.generate_text("sys", items(2), "FALLBACK") == "from groq"
+    assert calls[1]["url"] == llm.GROQ_URL
+    assert calls[1]["json"]["model"] == "openai/gpt-oss-20b"
+    assert calls[1]["headers"] == {"Authorization": "Bearer q-key"}
 
     calls.clear()  # a new prompt, so the cached answer above doesn't apply
     calls.replies = [gemini_ok(""), httpx.ReadTimeout("slow")]
@@ -129,7 +129,7 @@ def test_a_failing_or_empty_provider_falls_through_to_grok(calls, keys):
 
 def test_the_agents_keep_their_deterministic_text_when_no_model_answers(calls, monkeypatch):
     monkeypatch.setattr(get_settings(), "gemini_api_key", "")
-    monkeypatch.setattr(get_settings(), "xai_api_key", "")
+    monkeypatch.setattr(get_settings(), "groq_api_key", "")
     findings = [{"rule_id": "R1", "title": "Fire NOC", "detail": "expired", "status": "fail"}]
     assert "1 of 1 checks require attention" in summarize_case_findings(findings)
     assert draft_clarification_notice("ABC", findings).startswith("Dear ABC")
