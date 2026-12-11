@@ -11,7 +11,7 @@ x-backend-env: &backend-env
   WASP_JWT_SECRET: ${WASP_JWT_SECRET:-dev-only-insecure-secret-change-me-0000}
   # Optional cloud LLM keys, read from the git-ignored .env. Empty means fallback text only.
   WASP_GEMINI_API_KEY: ${WASP_GEMINI_API_KEY:-}
-  WASP_XAI_API_KEY: ${WASP_XAI_API_KEY:-}
+  WASP_GROQ_API_KEY: ${WASP_GROQ_API_KEY:-}
 
 services:
   db:

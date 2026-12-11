@@ -82,9 +82,13 @@ class Settings(BaseSettings):
     # keys at all nothing leaves the machine. Lists are "provider:model" in order of preference;
     # check the model ids against each provider's current list before relying on them.
     gemini_api_key: str = ""
-    xai_api_key: str = ""  # Grok
-    llm_light_models: str = "gemini:gemini-2.5-flash-lite,xai:grok-3-mini"
-    llm_heavy_models: str = "gemini:gemini-2.5-pro,xai:grok-4"
+    groq_api_key: str = ""
+    # Defaults are free-tier models (rate-limited; Gemini's free tier may use prompts to improve
+    # Google's products). A model id that no longer exists just fails over to the next entry.
+    llm_light_models: str = "gemini:gemini-2.5-flash-lite,groq:openai/gpt-oss-20b"
+    llm_heavy_models: str = (
+        "gemini:gemini-3-flash-preview,groq:openai/gpt-oss-120b,gemini:gemini-2.5-flash-lite"
+    )
     # Cost routing: a task is heavy only past these sizes; everything else uses the light tier.
     llm_heavy_tasks: list[str] = ["reviewer_brief"]
     llm_heavy_min_items: int = 6

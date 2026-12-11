@@ -266,8 +266,8 @@ cost down, then falls back step by step:
 ```mermaid
 flowchart LR
   T[Task + prompt] --> C{complexity}
-  C -->|reviewer brief with 6+ open findings, or 2,000+ chars| H[Heavy list<br/>Gemini Pro, then Grok]
-  C -->|everything else| L[Light list<br/>Gemini Flash-Lite, then Grok mini]
+  C -->|reviewer brief with 6+ open findings, or 2,000+ chars| H[Heavy list<br/>Gemini 3 Flash, then Groq gpt-oss-120b]
+  C -->|everything else| L[Light list<br/>Gemini Flash-Lite, then Groq gpt-oss-20b]
   H --> X{answered?}
   L --> X
   X -->|no key, error, timeout or empty| M[Local model, if enabled]

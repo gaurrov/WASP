@@ -1,7 +1,7 @@
 """Advisory text generation with cost-aware model routing.
 
 Order of attempts for one request:
-1. Cloud models for the task's tier (Gemini, then Grok by default), skipping any provider without
+1. Cloud models for the task's tier (Gemini, then Groq by default), skipping any provider without
    an API key. A light task uses cheap, fast models; only a heavy task pays for the larger ones.
 2. The optional in-process local model (Hugging Face transformers), if enabled.
 3. The caller's deterministic fallback text.
@@ -25,12 +25,12 @@ logger = logging.getLogger(__name__)
 
 Tier = Literal["light", "heavy"]
 GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
-XAI_URL = "https://api.x.ai/v1/chat/completions"
+GROQ_URL = "https://api.groq.com/openai/v1/chat/completions"
 
 
 @dataclass(frozen=True)
 class Choice:
-    provider: str  # "gemini" | "xai"
+    provider: str  # "gemini" | "groq"
     model: str
 
 
@@ -47,18 +47,18 @@ def complexity(task: str, user_prompt: str) -> Tier:
 
 
 def parse_models(spec: str) -> list[Choice]:
-    """Parse "gemini:model-a,xai:model-b" into ordered choices, skipping malformed entries."""
+    """Parse "gemini:model-a,groq:model-b" into ordered choices, skipping malformed entries."""
     out = []
     for part in spec.split(","):
         provider, _, model = part.strip().partition(":")
-        if provider in ("gemini", "xai") and model:
+        if provider in PROVIDERS and model:
             out.append(Choice(provider, model))
     return out
 
 
 def candidates(tier: Tier) -> list[Choice]:
     s = get_settings()
-    keys = {"gemini": s.gemini_api_key, "xai": s.xai_api_key}
+    keys = {"gemini": s.gemini_api_key, "groq": s.groq_api_key}
     spec = s.llm_heavy_models if tier == "heavy" else s.llm_light_models
     return [c for c in parse_models(spec) if keys[c.provider]]
 
@@ -85,11 +85,11 @@ def _gemini(c: Choice, system: str, user: str, max_tokens: int) -> tuple[str, di
     }
 
 
-def _xai(c: Choice, system: str, user: str, max_tokens: int) -> tuple[str, dict]:
+def _groq(c: Choice, system: str, user: str, max_tokens: int) -> tuple[str, dict]:
     s = get_settings()
     r = httpx.post(
-        XAI_URL,
-        headers={"Authorization": f"Bearer {s.xai_api_key}"},
+        GROQ_URL,
+        headers={"Authorization": f"Bearer {s.groq_api_key}"},
         json={
             "model": c.model,
             "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
@@ -105,7 +105,7 @@ def _xai(c: Choice, system: str, user: str, max_tokens: int) -> tuple[str, dict]
     return text.strip(), {"in": usage.get("prompt_tokens"), "out": usage.get("completion_tokens")}
 
 
-PROVIDERS = {"gemini": _gemini, "xai": _xai}
+PROVIDERS = {"gemini": _gemini, "groq": _groq}
 
 
 def _cloud(tier: Tier, system: str, user: str) -> str | None:
