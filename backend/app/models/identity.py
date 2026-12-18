@@ -1,6 +1,7 @@
 import uuid
 
-from sqlalchemy import ForeignKey, String
+from sqlalchemy import Boolean, ForeignKey, String
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.models.base import Base, IdMixin, TimestampMixin, str_enum
@@ -34,5 +35,8 @@ class User(IdMixin, TimestampMixin, Base):
     # An AICTE regional office, as a state name. A default filter for queues and reports, never a
     # visibility restriction: staff can always widen the filter to every state.
     region: Mapped[str | None] = mapped_column(String(64))
+    mfa_enabled: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
+    mfa_secret: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    mfa_backup_codes: Mapped[list[str] | None] = mapped_column(JSONB, nullable=True)
 
     institution: Mapped[Institution | None] = relationship(back_populates="users")

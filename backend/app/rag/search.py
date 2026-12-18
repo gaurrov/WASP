@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from datetime import date
 
 from sqlalchemy import Select, exists, func, or_, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, defer
 
 from app.models import RegulatoryChunk, RegulatorySource
 from app.models.enums import ProcessingStatus
@@ -30,6 +30,7 @@ class Hit:
 def _base(on_date: date | None, source_id: uuid.UUID | None) -> Select:
     q = (
         select(RegulatoryChunk, RegulatorySource)
+        .options(defer(RegulatoryChunk.embedding))
         .join(RegulatorySource, RegulatorySource.id == RegulatoryChunk.source_id)
         .where(RegulatorySource.ingest_status == ProcessingStatus.DONE)
     )

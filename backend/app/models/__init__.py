@@ -8,6 +8,7 @@ from app.models.notification import Notification, NotificationDelivery
 from app.models.panel import EvcPanel, EvcPanelMember, Expert
 from app.models.regulatory import ComplianceRule, RegulatoryChunk, RegulatorySource
 from app.models.undertaking import Undertaking
+from app.security.blockchain_rbac import RbacBlock
 
 __all__ = [
     "Alert",
@@ -25,6 +26,7 @@ __all__ = [
     "Institution",
     "Notification",
     "NotificationDelivery",
+    "RbacBlock",
     "RegulatoryChunk",
     "RegulatorySource",
     "ReviewDecision",

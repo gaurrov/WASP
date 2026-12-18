@@ -11,6 +11,7 @@ logged; each cloud call logs only provider, model, tier, token counts and latenc
 """
 
 import logging
+import sys
 import time
 from dataclasses import dataclass
 from functools import lru_cache
@@ -20,6 +21,7 @@ from typing import Literal
 import httpx
 
 from app.config import get_settings
+from app.security.native import scrub_pii, sha256_hex
 
 logger = logging.getLogger(__name__)
 
@@ -204,18 +206,83 @@ _answers: dict[tuple[str, str, str], str] = {}
 CACHE_SIZE = 256
 
 
+@lru_cache(maxsize=1)
+def _load_polarflash():
+    """Load local Gemma4-2B from F:\\POLAR-FLASH (.pflash) as a failsafe to cloud APIs."""
+    settings = get_settings()
+    if not settings.polarflash_enabled:
+        return None
+    model_path = Path(settings.polarflash_model_path)
+    if not model_path.exists():
+        logger.warning("PolarFlash Gemma4-2B model not found at %s", model_path)
+        return None
+    pkg_dir = Path(settings.polarflash_package_dir)
+    if pkg_dir.exists() and str(pkg_dir) not in sys.path:
+        sys.path.insert(0, str(pkg_dir))
+    try:
+        from polarflash import AutoEngine, PFlashReader  # type: ignore[import-not-found]
+
+        reader = PFlashReader(str(model_path))
+        engine = AutoEngine(reader) if callable(AutoEngine) else AutoEngine()
+        logger.info("Loaded local PolarFlash Gemma4-2B failsafe from %s", model_path)
+        return ("polarflash", engine, reader)
+    except Exception as exc:
+        logger.warning(
+            "PolarFlash runtime unavailable for %s (%s); trying HF local fallback",
+            model_path,
+            exc,
+        )
+        return None
+
+
+def _polarflash_local(system_prompt: str, user_prompt: str) -> str | None:
+    loaded = _load_polarflash()
+    if loaded is None:
+        return None
+    _, engine, _reader = loaded
+    prompt = (
+        f"<start_of_turn>system\n{system_prompt}<end_of_turn>\n"
+        f"<start_of_turn>user\n{user_prompt}<end_of_turn>\n"
+        "<start_of_turn>model\n"
+    )
+    started = time.monotonic()
+    try:
+        max_tokens = get_settings().llm_max_new_tokens
+        if hasattr(engine, "generate"):
+            out = engine.generate(prompt, max_new_tokens=max_tokens)
+        elif hasattr(engine, "infer"):
+            out = engine.infer(prompt, max_new_tokens=max_tokens)
+        else:
+            return None
+        text = str(out).strip()
+        if text:
+            logger.info(
+                "LLM polarflash/gemma-4-E2B failsafe ms=%d",
+                (time.monotonic() - started) * 1000,
+            )
+            return text
+    except Exception as exc:
+        logger.warning("PolarFlash Gemma4-2B generation failed: %s", exc)
+    return None
+
+
 def generate_text(
     system_prompt: str, user_prompt: str, fallback: str, task: str = "general"
 ) -> str:
-    """Cloud model for the task's tier, else the local model, else the deterministic fallback."""
-    tier = complexity(task, user_prompt)
-    key = (tier, system_prompt, user_prompt)
+    """Cloud model for the task's tier, else PolarFlash Gemma4-2B, else HF local, else fallback."""
+    safe_prompt = scrub_pii(user_prompt)
+    tier = complexity(task, safe_prompt)
+    key = sha256_hex(f"{tier}\x00{system_prompt}\x00{safe_prompt}".encode())
     if key in _answers:
         return _answers[key]
-    text = _cloud(tier, system_prompt, user_prompt)
+    text = _cloud(tier, system_prompt, safe_prompt)
     if text:
         if len(_answers) >= CACHE_SIZE:
             _answers.pop(next(iter(_answers)))  # drop the oldest
         _answers[key] = text
         return text
-    return _local(system_prompt, user_prompt) or fallback
+    return (
+        _polarflash_local(system_prompt, safe_prompt)
+        or _local(system_prompt, safe_prompt)
+        or fallback
+    )

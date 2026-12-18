@@ -1,0 +1,9 @@
+[build-system]
+requires = ["maturin>=1.7,<2.0"]
+build-backend = "maturin"
+
+[project]
+name = "wasp-sec-core"
+version = "0.1.0"
+requires-python = ">=3.11"
+description = "Native Rust security primitives (PII scrubbing, SHA-256, magic-byte sniffing) for WASP"

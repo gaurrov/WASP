@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from "react";
 import { Link, Navigate } from "react-router";
+import { ApiError } from "../api";
 import { useAuth } from "../auth";
 import { Mark } from "../components/Layout";
 import { Button, ErrorText, Field, Pill, inputClass } from "../components/ui";
@@ -13,9 +14,11 @@ const DEMO_ACCOUNTS = [
 ];
 
 export default function Login() {
-  const { user, login } = useAuth();
+  const { user, login, verifyMfa } = useAuth();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [mfaToken, setMfaToken] = useState<string | null>(null);
+  const [mfaCode, setMfaCode] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
@@ -26,9 +29,28 @@ export default function Login() {
     setError(null);
     setSubmitting(true);
     try {
-      await login(email, password);
-    } catch {
-      setError("That email and password don't match an account.");
+      if (mfaToken) {
+        await verifyMfa(mfaToken, mfaCode);
+      } else {
+        const res = await login(email, password);
+        if (res.mfaRequired && res.mfaToken) {
+          setMfaToken(res.mfaToken);
+        }
+      }
+    } catch (err) {
+      if (err instanceof ApiError && err.status >= 500) {
+        setError("Service unavailable — the backend server could not be reached. Please try again.");
+      } else if (err instanceof ApiError && err.status === 429) {
+        setError(err.message || "Too many failed login attempts. Please wait and try again.");
+      } else if (!(err instanceof ApiError)) {
+        setError("Network error — unable to reach the server.");
+      } else {
+        setError(
+          mfaToken
+            ? "Invalid authenticator or backup code."
+            : "That email and password don't match an account.",
+        );
+      }
     } finally {
       setSubmitting(false);
     }
@@ -84,29 +106,52 @@ export default function Login() {
           <p className="mt-1 text-muted">Use your institution or AICTE account.</p>
 
           <form onSubmit={onSubmit} className="mt-8 space-y-5">
-            <Field label="Email">
-              <input
-                type="email"
-                autoComplete="username"
-                required
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                className={inputClass}
-              />
-            </Field>
-            <Field label="Password">
-              <input
-                type="password"
-                autoComplete="current-password"
-                required
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                className={inputClass}
-              />
-            </Field>
+            {mfaToken ? (
+              <Field label="Authenticator or backup code">
+                <input
+                  id="login-mfa-code"
+                  name="mfa_code"
+                  type="text"
+                  inputMode="numeric"
+                  autoComplete="one-time-code"
+                  required
+                  placeholder="123456 or XXXX-XXXX"
+                  value={mfaCode}
+                  onChange={(e) => setMfaCode(e.target.value)}
+                  className={inputClass}
+                />
+              </Field>
+            ) : (
+              <>
+                <Field label="Email">
+                  <input
+                    id="login-email"
+                    name="email"
+                    type="email"
+                    autoComplete="username"
+                    required
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    className={inputClass}
+                  />
+                </Field>
+                <Field label="Password">
+                  <input
+                    id="login-password"
+                    name="password"
+                    type="password"
+                    autoComplete="current-password"
+                    required
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    className={inputClass}
+                  />
+                </Field>
+              </>
+            )}
             {error && <ErrorText>{error}</ErrorText>}
             <Button type="submit" variant="primary" disabled={submitting} className="w-full">
-              {submitting ? "Signing in…" : "Sign in"}
+              {submitting ? "Verifying…" : mfaToken ? "Verify MFA code" : "Sign in"}
             </Button>
           </form>
 

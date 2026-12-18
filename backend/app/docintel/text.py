@@ -115,7 +115,12 @@ def _native_lines(page: pymupdf.Page, number: int) -> list[Line]:
 def _ocr_lines(page: pymupdf.Page, number: int) -> list[Line]:
     pix = page.get_pixmap(dpi=OCR_DPI, colorspace=pymupdf.csGRAY)
     image = Image.frombytes("L", (pix.width, pix.height), pix.samples)
-    data = pytesseract.image_to_data(image, output_type=pytesseract.Output.DICT, config="--psm 3")
+    try:
+        data = pytesseract.image_to_data(
+            image, output_type=pytesseract.Output.DICT, config="--psm 3"
+        )
+    except (pytesseract.TesseractNotFoundError, FileNotFoundError):
+        return []
     scale_x, scale_y = page.rect.width / pix.width, page.rect.height / pix.height
 
     words: list[Word] = []

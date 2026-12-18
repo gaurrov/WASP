@@ -78,6 +78,11 @@ class Settings(BaseSettings):
     llm_model_id: str = ""
     llm_max_new_tokens: int = 220
 
+    # Local Gemma4-2B via PolarFlash (F:\POLAR-FLASH) as automatic failsafe to cloud APIs.
+    polarflash_enabled: bool = True
+    polarflash_package_dir: str = "F:/POLAR-FLASH"
+    polarflash_model_path: str = "F:/POLAR-FLASH/models/gemma-4-E2B/gemma-4-E2B_it.pflash"
+
     # Cloud models, tried before the local one. A provider with no key is skipped, so with no
     # keys at all nothing leaves the machine. Lists are "provider:model" in order of preference;
     # check the model ids against each provider's current list before relying on them.

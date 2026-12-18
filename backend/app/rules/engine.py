@@ -36,14 +36,11 @@ IMMUTABLE_PARAMS = {"doc_type", "field"}  # which evidence a rule reads; changin
 def sync_rules(db: Session) -> None:
     """Upsert rules.yaml. Definitions come from the file; verification state (status, citation)
     is owned by the database, so re-syncing never un-verifies a rule an admin approved."""
+    existing = {(r.rule_code, r.version): r for r in db.scalars(select(ComplianceRule))}
     for spec in yaml.safe_load(RULES_FILE.read_text()):
         if spec["evaluator"] not in EVALUATORS:
             raise ValueError(f"{spec['code']}: unknown evaluator {spec['evaluator']}")
-        rule = db.scalar(
-            select(ComplianceRule).where(
-                ComplianceRule.rule_code == spec["code"], ComplianceRule.version == spec["version"]
-            )
-        )
+        rule = existing.get((spec["code"], spec["version"]))
         if rule is not None and rule.proposed_by is not None:
             raise ValueError(
                 f"{spec['code']} v{spec['version']} was authored in the app; "
@@ -56,6 +53,7 @@ def sync_rules(db: Session) -> None:
                 status=RuleStatus.APPROVED if spec.get("internal") else RuleStatus.DRAFT,
             )
             db.add(rule)
+            existing[(spec["code"], spec["version"])] = rule
         rule.title = spec["title"]
         rule.evaluator = spec["evaluator"]
         rule.severity = Severity(spec.get("severity", "medium"))
@@ -70,13 +68,15 @@ def sync_rules(db: Session) -> None:
 
 def active_rules(db: Session, application: Application) -> list[ComplianceRule]:
     """Latest live version of each rule that applies to this application."""
-    latest: dict[str, ComplianceRule] = {}
-    for rule in db.scalars(
-        select(ComplianceRule)
-        .where(ComplianceRule.status.in_(LIVE_RULE_STATUSES))
-        .order_by(ComplianceRule.rule_code, ComplianceRule.version)
-    ):
-        latest[rule.rule_code] = rule
+    latest: dict[str, ComplianceRule] = {
+        rule.rule_code: rule
+        for rule in db.scalars(
+            select(ComplianceRule)
+            .where(ComplianceRule.status.in_(LIVE_RULE_STATUSES))
+            .distinct(ComplianceRule.rule_code)
+            .order_by(ComplianceRule.rule_code, ComplianceRule.version.desc())
+        )
+    }
     # Pin: a case keeps the versions behind its current findings, so approving a change never
     # moves a case in progress. This also holds for a forced full re-run: cases keep the version
     # they were checked under, and a new version applies only to cases evaluated after approval.

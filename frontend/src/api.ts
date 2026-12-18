@@ -12,6 +12,7 @@ export interface User {
   role: Role;
   institution_id: string | null;
   region?: string | null;
+  mfa_enabled?: boolean;
 }
 
 export class ApiError extends Error {
@@ -36,7 +37,7 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
   const token = tokenStore.get();
   if (token) headers.set("Authorization", `Bearer ${token}`);
 
-  const res = await fetch(`/api${path}`, { ...init, headers });
+  const res = await fetch(`/api${path}`, { credentials: "include", ...init, headers });
   if (!res.ok) {
     const body = await res.json().catch(() => ({}));
     throw new ApiError(res.status, errorMessage(body.detail) ?? res.statusText, body.detail);
@@ -64,14 +65,38 @@ function errorMessage(detail: unknown): string | undefined {
   return undefined;
 }
 
-export async function login(email: string, password: string): Promise<void> {
+export interface LoginResult {
+  mfaRequired: boolean;
+  mfaToken?: string;
+}
+
+export async function login(email: string, password: string): Promise<LoginResult> {
   // OAuth2 password flow expects form-encoded username/password.
   const form = new URLSearchParams({ username: email, password });
-  const { access_token } = await api<{ access_token: string }>("/auth/login", {
-    method: "POST",
-    body: form,
+  const res = await api<{ access_token: string; mfa_required?: boolean; mfa_token?: string }>(
+    "/auth/login",
+    {
+      method: "POST",
+      body: form,
+    },
+  );
+  if (res.mfa_required && res.mfa_token) {
+    return { mfaRequired: true, mfaToken: res.mfa_token };
+  }
+  tokenStore.set(res.access_token);
+  return { mfaRequired: false };
+}
+
+export async function verifyMfaChallenge(mfaToken: string, code: string): Promise<void> {
+  const res = await apiJson<{ access_token: string }>("/auth/mfa/challenge", "POST", {
+    mfa_token: mfaToken,
+    code,
   });
-  tokenStore.set(access_token);
+  tokenStore.set(res.access_token);
+}
+
+export async function logoutApi(): Promise<void> {
+  await api("/auth/logout", { method: "POST" }).catch(() => undefined);
 }
 
 export const query = (params: Record<string, string | number | undefined>) => {

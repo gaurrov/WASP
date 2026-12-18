@@ -18,16 +18,23 @@ from app.api import (
     regulatory,
     reports,
     routing,
+    security,
     undertakings,
     workflow,
 )
 from app.config import get_settings
+from app.security.middleware import SecurityHeadersMiddleware
+
+settings = get_settings()
+if settings.env != "dev" and "dev-only-insecure" in settings.jwt_secret:
+    raise RuntimeError("Refusing to start in non-dev environment with default WASP_JWT_SECRET")
 
 app = FastAPI(title="WASP API", version="0.1.0")
 
+app.add_middleware(SecurityHeadersMiddleware)
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=get_settings().cors_origins,
+    allow_origins=settings.cors_origins,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -51,3 +58,4 @@ app.include_router(public.router, prefix="/api")
 app.include_router(reports.router, prefix="/api")
 app.include_router(undertakings.router, prefix="/api")
 app.include_router(fees.router, prefix="/api")
+app.include_router(security.router, prefix="/api")
